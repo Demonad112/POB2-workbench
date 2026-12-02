@@ -17,6 +17,9 @@
   let activeGearFilter = 'All';
   let maxHitChart = null;
   let compareRadarChart = null;
+  let currentBossPreset = 'pinnacle';
+  let customBossThresholds = null;
+  let bossStressUnbuffed = false;
 
   const $ = (id) => document.getElementById(id);
 
@@ -199,6 +202,7 @@
     renderHeaderAndKpis();
     renderDiagnostics();
     renderResistancesAndChart();
+    renderBossReadiness();
     renderDamagePipeline();
     renderDefencesAndAttrs();
     renderSkillsAndOptimizer();
@@ -723,6 +727,118 @@
     $('buildNotes').textContent = currentBuild.notes || 'No build notes included in this export.';
   }
 
+  function getActiveBossThresholds() {
+    if (!customBossThresholds && globalThis.PoB2BossMatrix) {
+      customBossThresholds = { ...PoB2BossMatrix.BOSS_PRESETS[currentBossPreset].thresholds };
+    }
+    return customBossThresholds || { physical: 12000, fire: 32000, cold: 32000, lightning: 32000, chaos: 18000 };
+  }
+
+  function renderBossReadiness() {
+    if (!currentBuild || !globalThis.PoB2BossMatrix || !$('bossChannelGrid')) return;
+    const preset = PoB2BossMatrix.BOSS_PRESETS[currentBossPreset];
+    const thresholds = getActiveBossThresholds();
+    const result = PoB2BossMatrix.evaluateBossReadiness(currentBuild, thresholds, bossStressUnbuffed);
+    const { fmtNum } = PoB2Optimizer;
+
+    if ($('bossPresetDesc') && preset) {
+      $('bossPresetDesc').textContent = `${preset.label}: ${preset.subtitle}`;
+    }
+
+    // Verdict banner
+    const vEl = $('bossVerdictBanner');
+    vEl.className = `forge-panel forge-chamfer boss-verdict-banner verdict-${result.verdict}`;
+    const verdictTitle =
+      result.verdict === 'ready'
+        ? `READY FOR ${preset.label.toUpperCase()}`
+        : result.verdict === 'caution'
+          ? `BORDERLINE FOR ${preset.label.toUpperCase()}`
+          : `ONE-SHOT RISK ON ${preset.label.toUpperCase()}`;
+    const badgeCls = result.verdict === 'ready' ? 'tag-safe' : result.verdict === 'caution' ? 'tag-warn' : 'tag-crit';
+    vEl.innerHTML = `
+      <div>
+        <div class="boss-verdict-title">${escapeHtml(verdictTitle)}</div>
+        <div class="boss-verdict-sub">${result.passCount} of ${result.totalCount} damage channels clear threshold${bossStressUnbuffed ? ' (Flasks & Charms OFF stress-test active)' : ''}.</div>
+      </div>
+      <span class="tag-chip ${badgeCls}">${result.passCount}/${result.totalCount} Safe</span>`;
+
+    // Editable threshold inputs
+    $('bossThresholdInputs').innerHTML = PoB2BossMatrix.CHANNELS.map(
+      (ch) => `
+      <div class="boss-input-field">
+        <label for="bossThr-${ch.key}" style="color:${ch.color}">${escapeHtml(ch.label)} Hit Target</label>
+        <input type="number" id="bossThr-${ch.key}" data-boss-thr="${ch.key}" min="1000" step="500" value="${Math.round(thresholds[ch.key])}" />
+      </div>`
+    ).join('');
+
+    $('bossThresholdInputs').querySelectorAll('input[data-boss-thr]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const key = inp.dataset.bossThr;
+        const val = Math.max(1000, parseInt(inp.value, 10) || 1000);
+        customBossThresholds = { ...getActiveBossThresholds(), [key]: val };
+        renderBossReadiness();
+      });
+    });
+
+    // Channel rows (threshold marker sits at 66.66% of track = 1.0x target, max bar = 1.5x target)
+    $('bossChannelGrid').innerHTML = result.rows
+      .map((r) => {
+        const fillPct = Math.max(3, Math.min(100, Math.round((r.ratio / 1.5) * 100)));
+        const sign = r.headroom >= 0 ? '+' : '';
+        const statusWord = r.status === 'safe' ? 'SAFE' : r.status === 'caution' ? 'TIGHT' : 'DANGER';
+        const resSummary =
+          r.overVal !== null
+            ? `${r.resLabel} ${fmtNum(r.resVal, 0)}% (+${fmtNum(r.overVal, 0)} OC)`
+            : `${r.resLabel} ${fmtNum(r.resVal, 0)}%`;
+        const unbuffedTag = r.unbuffedDrop > 0 ? ` (−${fmtNum(r.unbuffedDrop, 0)} unbuffed)` : '';
+        return `
+        <div class="boss-channel-row">
+          <div>${PoB2BossMatrix.getShieldEmblemSvg(r.key, r.color)}</div>
+          <div>
+            <div class="boss-channel-name" style="color:${r.color}">${escapeHtml(r.label)}</div>
+            <div class="boss-channel-res">${escapeHtml(resSummary)}</div>
+          </div>
+          <div class="boss-meter-wrap">
+            <div class="boss-meter-track">
+              <div class="boss-meter-fill st-${r.status}" style="width:${fillPct}%"></div>
+              <div class="boss-meter-marker" title="Boss Threshold: ${fmtNum(r.target, 0)}"></div>
+            </div>
+            <div class="boss-meter-legend">
+              <span>Max Hit: ${fmtNum(r.effectiveMaxHit, 0)}${escapeHtml(unbuffedTag)}</span>
+              <span>Target: ${fmtNum(r.target, 0)} (${Math.round(r.ratio * 100)}%)</span>
+            </div>
+          </div>
+          <div class="boss-channel-outcome">
+            <div class="boss-outcome-num">${statusWord}</div>
+            <div class="boss-outcome-delta st-${r.status}">${sign}${fmtNum(r.headroom, 0)}</div>
+          </div>
+        </div>`;
+      })
+      .join('');
+
+    // Bottleneck callout
+    const bn = result.bottleneck;
+    const bnBox = $('bossBottleneckBox');
+    bnBox.className = `boss-bottleneck-box${bn.headroom >= 0 ? ' is-clear' : ''}`;
+    bnBox.innerHTML = `
+      <div class="diag-title">${escapeHtml(bn.label)} is the tightest channel (${Math.round(bn.ratio * 100)}% of target)</div>
+      <div class="diag-detail">${escapeHtml(bn.hint)}</div>`;
+
+    // Flask & Charm audit
+    const fc = result.flasksAndCharms;
+    $('bossFlaskCountBadge').textContent = `${fc.flaskCount} Flasks · ${fc.charmCount} Charms (${fc.activeCount} Active)`;
+    $('bossFlaskAudit').innerHTML = fc.notes.length
+      ? fc.notes
+          .map(
+            (n) => `
+          <div class="diag-item sev-${bossStressUnbuffed ? 'warning' : 'info'}">
+            <div class="diag-detail" style="margin-top:0;color:var(--ink-vellum)">${escapeHtml(n)}</div>
+          </div>`
+          )
+          .join('')
+      : `<div class="diag-item sev-ok"><div class="diag-detail" style="margin-top:0">No defensive flask or charm uptime dependency detected in this export.</div></div>`;
+  }
+
   function renderExportPanel() {
     const code = currentBuild.normalized_code || '';
     $('exportCodeBox').value = code;
@@ -1189,6 +1305,25 @@
         }
       });
     });
+
+    // Boss Readiness presets & Flask/Charm stress test toggle
+    document.querySelectorAll('.boss-preset-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        currentBossPreset = btn.dataset.bossPreset;
+        if (globalThis.PoB2BossMatrix) {
+          customBossThresholds = { ...PoB2BossMatrix.BOSS_PRESETS[currentBossPreset].thresholds };
+        }
+        document.querySelectorAll('.boss-preset-btn').forEach((b) => b.classList.toggle('is-active', b === btn));
+        renderBossReadiness();
+      });
+    });
+
+    if ($('toggleBossUnbuffed')) {
+      $('toggleBossUnbuffed').addEventListener('change', (e) => {
+        bossStressUnbuffed = e.target.checked;
+        renderBossReadiness();
+      });
+    }
 
     $('toggleLineage').addEventListener('change', (e) => {
       includeLineage = e.target.checked;

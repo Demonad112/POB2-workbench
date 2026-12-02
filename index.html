@@ -14,6 +14,7 @@
   <script defer src="js/pob2-decoder.js"></script>
   <script defer src="js/pob2-optimizer.js"></script>
   <script defer src="js/pob2-diff.js"></script>
+  <script defer src="js/pob2-boss-matrix.js"></script>
   <script defer src="js/sample-build.js"></script>
   <script defer src="js/app.js"></script>
 </head>
@@ -147,6 +148,7 @@
       <!-- Navigation Tabs -->
       <nav class="codex-tabs" role="tablist" aria-label="Build Codex sections">
         <button type="button" role="tab" class="tab-btn is-active" data-tab="overview" aria-selected="true">Overview &amp; Defences</button>
+        <button type="button" role="tab" class="tab-btn" data-tab="boss" aria-selected="false">Boss Readiness</button>
         <button type="button" role="tab" class="tab-btn" data-tab="skills" aria-selected="false">Skills &amp; Optimizer</button>
         <button type="button" role="tab" class="tab-btn" data-tab="gear" aria-selected="false">Gear Workbench</button>
         <button type="button" role="tab" class="tab-btn" data-tab="tree" aria-selected="false">Tree, Config &amp; Notes</button>
@@ -214,6 +216,55 @@
               <h3>Attributes, Charges &amp; Active Buffs</h3>
               <div id="attrBuffsGrid" class="attr-buffs"></div>
             </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 1B: BOSS READINESS & PINNACLE SURVIVABILITY MATRIX (RANK #3) -->
+      <div class="tab-panel" id="tab-boss" role="tabpanel" hidden>
+        <div class="forge-panel boss-controls-bar">
+          <div>
+            <h2>Pinnacle Boss Survivability Matrix</h2>
+            <p class="panel-desc" id="bossPresetDesc">Benchmarks your Physical, Elemental, and Chaos Max Hit Taken against editable endgame boss slam thresholds.</p>
+          </div>
+          <div class="boss-controls-right">
+            <div class="mode-switch" role="group" aria-label="Boss tier preset">
+              <button type="button" class="boss-preset-btn" data-boss-preset="t15">T15 Map Boss</button>
+              <button type="button" class="boss-preset-btn is-active" data-boss-preset="pinnacle">Pinnacle Boss</button>
+              <button type="button" class="boss-preset-btn" data-boss-preset="uber">Uber Pinnacle</button>
+            </div>
+            <label class="toggle-control boss-stress-toggle">
+              <input type="checkbox" id="toggleBossUnbuffed" />
+              <span>Stress-Test: Flasks &amp; Charms OFF</span>
+            </label>
+          </div>
+        </div>
+
+        <div id="bossVerdictBanner" class="forge-panel forge-chamfer boss-verdict-banner"></div>
+
+        <div class="forge-panel">
+          <div class="panel-head">
+            <h2>Damage Channel Threshold Matrix</h2>
+            <span class="panel-note">Edit any threshold below to customize for specific boss mechanics or map mods</span>
+          </div>
+          <div id="bossThresholdInputs" class="boss-threshold-inputs"></div>
+          <div id="bossChannelGrid" class="boss-channel-grid"></div>
+        </div>
+
+        <div class="two-col">
+          <div class="forge-panel">
+            <div class="panel-head">
+              <h2>Primary One-Shot Bottleneck &amp; Fix</h2>
+            </div>
+            <div id="bossBottleneckBox" class="boss-bottleneck-box"></div>
+          </div>
+
+          <div class="forge-panel">
+            <div class="panel-head">
+              <h2>Flask &amp; Charm Dependency Audit</h2>
+              <span id="bossFlaskCountBadge" class="tag-chip"></span>
+            </div>
+            <div id="bossFlaskAudit" class="diag-list"></div>
           </div>
         </div>
       </div>

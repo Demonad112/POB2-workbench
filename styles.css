@@ -1682,3 +1682,217 @@ code {
     text-align: center;
   }
 }
+
+
+/* === BOSS READINESS & PINNACLE SURVIVABILITY MATRIX (RANK #3) === */
+.boss-controls-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.25rem;
+}
+
+.boss-controls-right {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  flex-wrap: wrap;
+}
+
+.boss-preset-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  font-family: var(--font-body);
+  font-size: 0.84rem;
+  font-weight: 500;
+  padding: 0.4rem 0.85rem;
+  border-radius: 3px;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.boss-preset-btn.is-active {
+  background: var(--accent-gold);
+  color: #12100c;
+  font-weight: 600;
+}
+
+.boss-verdict-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.25rem;
+  border-left: 4px solid var(--accent-gold);
+}
+
+.boss-verdict-banner.verdict-ready { border-left-color: var(--signal-safe); }
+.boss-verdict-banner.verdict-caution { border-left-color: var(--signal-warn); }
+.boss-verdict-banner.verdict-risk { border-left-color: var(--signal-ember); }
+
+.boss-verdict-title {
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.boss-verdict-sub {
+  font-size: 0.88rem;
+  color: var(--ink-muted);
+  margin-top: 0.25rem;
+}
+
+.boss-threshold-inputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.65rem;
+  margin-bottom: 1.15rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.boss-input-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+}
+
+.boss-input-field label {
+  font-size: 0.77rem;
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+
+.boss-input-field input {
+  background: #0d0f13;
+  color: var(--ink-vellum);
+  border: 1px solid var(--border-hairline);
+  border-radius: 4px;
+  padding: 0.42rem 0.6rem;
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.boss-input-field input:focus {
+  border-color: var(--accent-gold);
+  outline: none;
+}
+
+.boss-channel-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.boss-channel-row {
+  display: grid;
+  grid-template-columns: 42px 150px minmax(0, 1fr) 155px;
+  align-items: center;
+  gap: 0.9rem;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-hairline);
+  border-radius: 4px;
+  padding: 0.8rem 1rem;
+}
+
+.boss-channel-name {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+.boss-channel-res {
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+}
+
+.boss-meter-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.boss-meter-track {
+  position: relative;
+  height: 14px;
+  background: linear-gradient(90deg, rgba(217, 83, 79, 0.22) 0%, rgba(217, 83, 79, 0.22) 66.6%, rgba(82, 183, 136, 0.16) 66.6%, rgba(82, 183, 136, 0.16) 100%);
+  border: 1px solid var(--border-hairline);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.boss-meter-fill {
+  height: 100%;
+  border-radius: 2px;
+  transition: width 180ms ease;
+}
+
+.boss-meter-fill.st-safe { background: var(--signal-safe); }
+.boss-meter-fill.st-caution { background: var(--signal-warn); }
+.boss-meter-fill.st-danger { background: var(--signal-ember); }
+
+.boss-meter-marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 66.66%;
+  width: 2px;
+  background: var(--accent-gold);
+  box-shadow: 0 0 6px rgba(200, 155, 83, 0.75);
+}
+
+.boss-meter-legend {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.boss-channel-outcome {
+  text-align: right;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.boss-outcome-num {
+  font-size: 0.96rem;
+  font-weight: 600;
+}
+
+.boss-outcome-delta {
+  font-size: 0.78rem;
+  margin-top: 0.15rem;
+}
+
+.boss-outcome-delta.st-safe { color: #8ee0b2; }
+.boss-outcome-delta.st-caution { color: #f0c97e; }
+.boss-outcome-delta.st-danger { color: #f4a4a1; }
+
+.boss-bottleneck-box {
+  background: var(--surface-raised);
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--signal-ember);
+  border-radius: 4px;
+  padding: 0.95rem 1.05rem;
+}
+
+.boss-bottleneck-box.is-clear {
+  border-left-color: var(--signal-safe);
+}
+
+@media (max-width: 820px) {
+  .boss-channel-row {
+    grid-template-columns: 38px minmax(0, 1fr);
+  }
+  .boss-channel-outcome {
+    text-align: left;
+  }
+}
