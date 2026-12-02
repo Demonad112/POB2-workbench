@@ -183,9 +183,6 @@
     }
   }
 
-  /**
-   * Compute live-vs-XML defence deltas from worker live stats and parsed XML stats.
-   */
   function computeLiveVsXmlDeltas(xmlStats, liveDefences) {
     const keys = [
       { key: 'TotalEHP', label: 'Total EHP' },
@@ -204,10 +201,23 @@
     });
   }
 
-  /**
-   * Run live PoB2 calculation via the built-in In-Browser WASM Engine (default)
-   * or an optional external HTTP worker configured in Engine Settings -> Advanced.
-   */
+  async function runWasmWorkerTask(payload, options = {}) {
+    if (!payload.xml || !String(payload.xml).includes('<PathOfBuilding')) {
+      throw new Error('Valid decoded PoB2 XML is required for live engine calculation.');
+    }
+    if (!isWasmSupported()) {
+      throw new Error('WebAssembly is not supported in this browser.');
+    }
+    const unsub = typeof options.onProgress === 'function' ? onProgress(options.onProgress) : null;
+    try {
+      const res = await postWorkerRequest(payload);
+      workerReady = true;
+      return res.data;
+    } finally {
+      if (unsub) unsub();
+    }
+  }
+
   async function runLiveCalculation(xmlText, options = {}) {
     if (!xmlText || !xmlText.includes('<PathOfBuilding')) {
       throw new Error('Valid decoded PoB2 XML is required for live engine calculation.');
@@ -244,20 +254,48 @@
       throw new Error('WebAssembly is not supported in this browser, and no external HTTP worker is configured.');
     }
 
-    const unsub = typeof options.onProgress === 'function' ? onProgress(options.onProgress) : null;
-    try {
-      const res = await postWorkerRequest({
+    return runWasmWorkerTask(
+      {
         type: 'calc',
         xml: xmlText,
         includeGroups: options.includeGroups !== false,
         includeFlasksOff: Boolean(options.includeFlasksOff),
         whatIfMods: Array.isArray(options.whatIfMods) ? options.whatIfMods : [],
-      });
-      workerReady = true;
-      return res.data;
-    } finally {
-      if (unsub) unsub();
-    }
+      },
+      options
+    );
+  }
+
+  function runStatWeights(xmlText, options = {}) {
+    return runWasmWorkerTask({ type: 'stat_weights', xml: xmlText }, options);
+  }
+
+  function runPassiveTopNodes(xmlText, options = {}) {
+    return runWasmWorkerTask(
+      { type: 'passive_top_nodes', xml: xmlText, maxDist: options.maxDist || 5 },
+      options
+    );
+  }
+
+  function runSupportRanker(xmlText, options = {}) {
+    return runWasmWorkerTask(
+      { type: 'support_ranker', xml: xmlText, socketGroup: options.socketGroup || 0 },
+      options
+    );
+  }
+
+  function runItemTest(xmlText, rawText, options = {}) {
+    return runWasmWorkerTask(
+      { type: 'test_item', xml: xmlText, rawText: String(rawText || ''), slot: options.slot || '' },
+      options
+    );
+  }
+
+  function runSuggestUpgrade(xmlText, options = {}) {
+    return runWasmWorkerTask(
+      { type: 'suggest_upgrade', xml: xmlText, slot: options.slot || 'auto' },
+      options
+    );
   }
 
   global.PoB2LiveEngine = {
@@ -275,5 +313,10 @@
     testConnection,
     computeLiveVsXmlDeltas,
     runLiveCalculation,
+    runStatWeights,
+    runPassiveTopNodes,
+    runSupportRanker,
+    runItemTest,
+    runSuggestUpgrade,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -213,6 +213,7 @@
     renderTreeConfigNotes();
     renderExportPanel();
     renderTimeline();
+    if (globalThis.PoB2ProgressionAdvisor) PoB2ProgressionAdvisor.onBuildLoaded(currentBuild);
   }
 
   function renderWarnings() {

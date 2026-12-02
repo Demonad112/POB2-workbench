@@ -18,6 +18,7 @@
   <script defer src="js/pob2-timeline.js"></script>
   <script defer src="js/pob2-card-export.js"></script>
   <script defer src="js/live-engine.js"></script>
+  <script defer src="js/progression-advisor.js"></script>
   <script defer src="js/sample-build.js"></script>
   <script defer src="js/app.js"></script>
 </head>
@@ -153,6 +154,7 @@
       <!-- Navigation Tabs -->
       <nav class="codex-tabs" role="tablist" aria-label="Build Codex sections">
         <button type="button" role="tab" class="tab-btn is-active" data-tab="overview" aria-selected="true">Overview &amp; Defences</button>
+        <button type="button" role="tab" class="tab-btn" data-tab="advisor" aria-selected="false">Progression Advisor</button>
         <button type="button" role="tab" class="tab-btn" data-tab="boss" aria-selected="false">Boss Readiness</button>
         <button type="button" role="tab" class="tab-btn" data-tab="skills" aria-selected="false">Skills &amp; Optimizer</button>
         <button type="button" role="tab" class="tab-btn" data-tab="gear" aria-selected="false">Gear Workbench</button>
@@ -163,6 +165,30 @@
 
       <!-- TAB 1: OVERVIEW & DEFENCES -->
       <div class="tab-panel is-active" id="tab-overview" role="tabpanel">
+        <div class="advisor-quick-strip" aria-label="1-Click Progression Advisor shortcuts">
+          <div class="advisor-quick-head">
+            <span class="advisor-quick-title">1-Click Progression Advisor <span class="tag-chip tag-safe">Live WASM</span></span>
+            <span class="panel-note">Instant client-side PoB2 Lua diagnostics — zero server required</span>
+          </div>
+          <div class="advisor-quick-grid">
+            <button type="button" class="advisor-quick-btn" data-advisor-tool="weights">
+              <strong>Why did my damage hit a wall?</strong>
+              <span>Stat Weights &amp; Bottleneck Finder</span>
+            </button>
+            <button type="button" class="advisor-quick-btn" data-advisor-tool="passives">
+              <strong>Where should my next 5 points go?</strong>
+              <span>Top-5 Passive Nodes &amp; Refund Candidates</span>
+            </button>
+            <button type="button" class="advisor-quick-btn" data-advisor-tool="supports">
+              <strong>Best support gem swaps</strong>
+              <span>Live Support Auto-Ranker + Mana Check</span>
+            </button>
+            <button type="button" class="advisor-quick-btn" data-advisor-tool="items">
+              <strong>Test or suggest an item upgrade</strong>
+              <span>Ctrl+C Item Tester + Smart Suggester</span>
+            </button>
+          </div>
+        </div>
         <div class="two-col">
           <div class="forge-panel">
             <div class="panel-head">
@@ -222,6 +248,133 @@
               <h3>Attributes, Charges &amp; Active Buffs</h3>
               <div id="attrBuffsGrid" class="attr-buffs"></div>
             </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 1A: PROGRESSION ADVISOR (4 LIVE WASM DIAGNOSTIC TOOLS) -->
+      <div class="tab-panel" id="tab-advisor" role="tabpanel" hidden>
+        <div class="forge-panel">
+          <div class="panel-head">
+            <h2>Endgame Progression Advisor</h2>
+            <span class="tag-chip tag-safe">100% Client-Side PoB2 WASM</span>
+          </div>
+          <p class="panel-note" style="margin-top:0;">
+            Pick any question below. The in-browser PoB2 Lua engine auto-boots on first click (~4.7 MB, cached locally) and computes exact live numbers for your active build.
+          </p>
+
+          <div class="advisor-selector-grid" role="group" aria-label="Progression Advisor tools">
+            <button type="button" class="advisor-tool-card is-active" data-advisor-tool="weights" aria-pressed="true">
+              <span class="advisor-card-kicker">Tool 1 · Bottleneck Finder</span>
+              <strong>Why did my damage hit a wall?</strong>
+              <small>Rank 11 offensive &amp; defensive stat scalers by % DPS &amp; % EHP</small>
+            </button>
+            <button type="button" class="advisor-tool-card" data-advisor-tool="passives" aria-pressed="false">
+              <span class="advisor-card-kicker">Tool 2 · Passive Roadmap</span>
+              <strong>Where should my next 5 points go?</strong>
+              <small>Top-5 DPS/pt &amp; EHP/pt nodes + weakest leaf refunds</small>
+            </button>
+            <button type="button" class="advisor-tool-card" data-advisor-tool="supports" aria-pressed="false">
+              <span class="advisor-card-kicker">Tool 3 · Support Auto-Ranker</span>
+              <strong>Best support gem swaps</strong>
+              <small>Simulate every compatible support gem + Mana &amp; Burst flags</small>
+            </button>
+            <button type="button" class="advisor-tool-card" data-advisor-tool="items" aria-pressed="false">
+              <span class="advisor-card-kicker">Tool 4 · Gear Upgrade Lab</span>
+              <strong>Test or suggest an item upgrade</strong>
+              <small>Paste PoE2 Ctrl+C items or prove a suggested rare upgrade</small>
+            </button>
+          </div>
+
+          <div id="advisorProgressWrap" class="wasm-progress-wrap" hidden aria-live="polite">
+            <div class="wasm-progress-meta">
+              <span id="advisorProgressMsg">Initializing PoB2 WASM Engine…</span>
+              <span id="advisorProgressPct" class="wasm-progress-pct">0%</span>
+            </div>
+            <div class="wasm-progress-track">
+              <div id="advisorProgressFill" class="wasm-progress-fill" style="width:0%"></div>
+            </div>
+          </div>
+
+          <div id="advisorError" class="error-banner" role="alert" hidden></div>
+
+          <!-- Tool 1: Stat Weights -->
+          <div id="advisor-panel-weights" class="advisor-subpanel">
+            <div class="advisor-action-bar">
+              <div>
+                <h3>Stat Weight &amp; Bottleneck Finder</h3>
+                <span class="panel-note">Probes standardized unit modifiers against your main skill &amp; defence pools.</span>
+              </div>
+              <button type="button" class="btn btn-primary advisor-run-btn" id="btnRunStatWeights">Run Stat Weights</button>
+            </div>
+            <div id="advisorWeightsOutput"></div>
+          </div>
+
+          <!-- Tool 2: Passive Top Nodes -->
+          <div id="advisor-panel-passives" class="advisor-subpanel" hidden>
+            <div class="advisor-action-bar">
+              <div>
+                <h3>Next-Point Passive Heatmap &amp; Top-5 Nodes</h3>
+                <span class="panel-note">BFS reachable notables/keystones from your allocated tree + safe leaf refund audit.</span>
+              </div>
+              <div class="advisor-inline-controls">
+                <label class="panel-note" for="advisorPassiveDistSelect">Max distance:</label>
+                <select id="advisorPassiveDistSelect" class="studio-select">
+                  <option value="3">Up to 3 pts</option>
+                  <option value="5" selected>Up to 5 pts</option>
+                </select>
+                <button type="button" class="btn btn-primary advisor-run-btn" id="btnRunPassiveNodes">Find Top 5 Nodes</button>
+              </div>
+            </div>
+            <div id="advisorPassivesOutput"></div>
+          </div>
+
+          <!-- Tool 3: Support Gem Auto-Ranker -->
+          <div id="advisor-panel-supports" class="advisor-subpanel" hidden>
+            <div class="advisor-action-bar">
+              <div>
+                <h3>Live Support Gem Auto-Ranker</h3>
+                <span class="panel-note">Tests every compatible PoB2 support gem on your main skill with clean rollback.</span>
+              </div>
+              <div class="advisor-inline-controls">
+                <label class="toggle-label">
+                  <input type="checkbox" id="toggleAdvisorLineage" checked />
+                  <span>Include Lineage Supports</span>
+                </label>
+                <button type="button" class="btn btn-primary advisor-run-btn" id="btnRunSupportRanker">Rank Support Gems</button>
+              </div>
+            </div>
+            <div id="advisorSupportsOutput"></div>
+          </div>
+
+          <!-- Tool 4: Paste-an-Item Tester + Smart Upgrade Suggester -->
+          <div id="advisor-panel-items" class="advisor-subpanel" hidden>
+            <div class="two-col advisor-split">
+              <div class="advisor-subcard">
+                <h4>Mode A — Paste &amp; Test Item (Ctrl+C from PoE2 / Trade)</h4>
+                <textarea id="advisorItemInput" class="advisor-textarea" rows="7" placeholder="Paste PoE2 item text here (Ctrl+C in-game or from trade site)..."></textarea>
+                <div class="advisor-inline-controls" style="margin-top:0.6rem;">
+                  <select id="advisorItemSlotSelect" class="studio-select" aria-label="Target item slot">
+                    <option value="">Auto-Detect from Base Type</option>
+                  </select>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnLoadSampleItem">Load Sample Ring</button>
+                  <button type="button" class="btn btn-primary advisor-run-btn" id="btnRunItemTest">Test Item</button>
+                </div>
+              </div>
+              <div class="advisor-subcard">
+                <h4>Mode B — Smart Upgrade Suggester</h4>
+                <p class="panel-note" style="margin-top:0;">
+                  Don&apos;t know what to search on Trade? Pick any rare slot (or auto-pick your weakest slot) to generate a realistic upgraded rare on your base type and prove its exact live DPS &amp; EHP gain in WASM.
+                </p>
+                <div class="advisor-inline-controls" style="margin-top:0.75rem;">
+                  <select id="advisorSuggestSlotSelect" class="studio-select" aria-label="Slot to suggest upgrade for">
+                    <option value="auto">Auto-Pick Weakest Rare Slot</option>
+                  </select>
+                  <button type="button" class="btn btn-primary advisor-run-btn" id="btnRunSuggestUpgrade">Auto-Suggest &amp; Prove Upgrade</button>
+                </div>
+              </div>
+            </div>
+            <div id="advisorItemOutput" style="margin-top:1rem;"></div>
           </div>
         </div>
       </div>
