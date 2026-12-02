@@ -35,7 +35,7 @@
       <nav class="studio-nav" aria-label="Studio mode">
         <button type="button" class="studio-nav-btn is-active" id="navModeSingle" data-studio-view="single">Build Codex</button>
         <button type="button" class="studio-nav-btn" id="navModeCompare" data-studio-view="compare">Compare (VS)</button>
-        <button type="button" class="studio-nav-btn" id="btnOpenEngineSettings" title="Configure optional Live PoB2 LuaJIT Worker">Live Engine <span id="engineStatusDot" class="engine-dot"></span></button>
+        <button type="button" class="studio-nav-btn" id="btnOpenEngineSettings" title="In-Browser PoB2 WASM Engine & Advanced Worker Settings">Live Engine <span id="engineStatusDot" class="engine-dot"></span></button>
       </nav>
 
       <div class="topbar-controls" id="codexHeaderControls" hidden>
@@ -243,6 +243,7 @@
               <input type="checkbox" id="toggleBossUnbuffed" />
               <span>Stress-Test: Flasks &amp; Charms OFF</span>
             </label>
+            <span id="bossStressSourceBadge" class="tag-chip" hidden>Static Estimate</span>
           </div>
         </div>
 
@@ -296,11 +297,21 @@
           <div class="panel-head">
             <div>
               <h2>Live Headless PoB2 Engine (<code>--groups</code> &amp; What-If Simulator)</h2>
-              <p class="panel-desc" id="liveEngineStatusDesc">Static client-side mode active (zero backend required). Connect an optional self-hosted LuaJIT worker in Live Engine Settings for true per-skill <code>--groups</code> TotalDPS vs. CombinedDPS and real affix What-If simulations.</p>
+              <p class="panel-desc" id="liveEngineStatusDesc">In-Browser WASM Engine ready (zero server, zero config). Click <strong>Run Live Calc</strong> to execute real <code>PathOfBuilding-PoE2</code> per-skill <code>--groups</code> DPS, live-vs-XML defence deltas, and What-If simulations directly in your browser.</p>
             </div>
             <div class="export-actions" style="margin-top:0">
-              <button type="button" class="btn btn-primary btn-sm" id="btnRunLiveCalc">Run Live LuaJIT Calc</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btnRunLiveCalc">Run Live Calc</button>
               <button type="button" class="btn btn-secondary btn-sm" id="btnConfigureLiveFromTab">Engine Settings</button>
+            </div>
+          </div>
+
+          <div id="liveEngineProgress" class="wasm-progress-wrap" hidden aria-live="polite">
+            <div class="wasm-progress-meta">
+              <span id="liveEngineProgressMsg">Loading PoB2 WASM Engine… 4.7 MB — cached locally after first run</span>
+              <span id="liveEngineProgressPct" class="wasm-progress-pct">0%</span>
+            </div>
+            <div class="wasm-progress-track">
+              <div id="liveEngineProgressFill" class="wasm-progress-fill" style="width:0%"></div>
             </div>
           </div>
 
@@ -672,30 +683,51 @@
     </section>
   </main>
 
-  <!-- LIVE ENGINE SETTINGS MODAL (RANK #8) -->
+  <!-- LIVE ENGINE SETTINGS MODAL -->
   <div id="engineSettingsModal" class="studio-modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="engineModalTitle">
     <div class="forge-panel forge-chamfer studio-modal">
       <div class="panel-head">
-        <h2 id="engineModalTitle">Live PoB2 Calc Endpoint Settings</h2>
+        <h2 id="engineModalTitle">Live PoB2 Engine Settings</h2>
         <button type="button" class="btn btn-ghost btn-sm" id="btnCloseEngineModal">Close</button>
       </div>
-      <p class="panel-desc">Leave blank to stay in 100% static GitHub Pages mode. To run true headless PathOfBuilding-PoE2 LuaJIT calculations (<code>--groups</code> + What-If), enter your self-hosted <code>worker/</code> URL (Docker, Fly.io, or Render).</p>
-      <div class="modal-fields">
-        <div class="boss-input-field">
-          <label for="engineEndpointInput">Live PoB2 Calc Endpoint URL</label>
-          <input type="url" id="engineEndpointInput" placeholder="https://your-pob2-worker.fly.dev or http://localhost:8080" />
+
+      <div class="wasm-status-card">
+        <div class="wasm-status-head">
+          <strong>In-Browser WASM Engine (Default — Zero Config)</strong>
+          <span id="wasmModalBadge" class="tag-chip tag-safe">Active</span>
         </div>
-        <div class="boss-input-field">
-          <label for="engineTokenInput">Optional Bearer API Token</label>
-          <input type="password" id="engineTokenInput" placeholder="Leave blank if worker API_TOKEN is unset" />
+        <p class="panel-desc" style="margin:0.35rem 0 0.75rem">
+          Runs <code>PathOfBuilding-PoE2</code> Lua 5.2 compiled to WebAssembly directly in a local Web Worker (~4.7 MB download, cached in browser Cache Storage for &lt;1s repeat loads). Zero server, zero cost, zero setup.
+        </p>
+        <div class="export-actions" style="margin-top:0">
+          <button type="button" class="btn btn-secondary btn-sm" id="btnPreloadWasm">Preload WASM Engine</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnClearWasmCache">Clear Local Cache</button>
         </div>
       </div>
+
+      <details id="engineAdvancedDetails" class="engine-advanced-details">
+        <summary>Advanced: Optional External HTTP Worker Override</summary>
+        <p class="panel-desc" style="margin:0.5rem 0 0.75rem">
+          Leave blank to use the built-in In-Browser WASM Engine. If you self-host <code>worker/</code> (Docker, Fly.io, or Render), enter its URL below to route calculations there instead.
+        </p>
+        <div class="modal-fields">
+          <div class="boss-input-field">
+            <label for="engineEndpointInput">External PoB2 Worker Endpoint URL</label>
+            <input type="url" id="engineEndpointInput" placeholder="https://your-pob2-worker.fly.dev or http://localhost:8080" />
+          </div>
+          <div class="boss-input-field">
+            <label for="engineTokenInput">Optional Bearer API Token</label>
+            <input type="password" id="engineTokenInput" placeholder="Leave blank if worker API_TOKEN is unset" />
+          </div>
+        </div>
+        <div class="export-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="btnSaveEngineSettings">Save External Override</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnTestEngineConn">Test /health</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnClearEngineSettings">Use In-Browser WASM</button>
+        </div>
+      </details>
+
       <div id="engineTestResult" class="copy-status" style="margin-top:0.75rem" role="status"></div>
-      <div class="export-actions">
-        <button type="button" class="btn btn-primary" id="btnSaveEngineSettings">Save Settings</button>
-        <button type="button" class="btn btn-secondary" id="btnTestEngineConn">Test /health</button>
-        <button type="button" class="btn btn-ghost" id="btnClearEngineSettings">Reset to Static Mode</button>
-      </div>
     </div>
   </div>
 

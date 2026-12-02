@@ -1,13 +1,24 @@
 /**
- * PoB2 Live Headless Engine Bridge (Rank #8)
- * Optional frontend integration layer for a self-hosted PathOfBuilding-PoE2 LuaJIT worker.
- * Keeps 100% static client-side mode as the default when no endpoint is configured.
+ * PoB2 Live Headless Engine Bridge (In-Browser WASM Default + Optional HTTP Override)
+ *
+ * Runs PathOfBuilding-PoE2 HeadlessWrapper.lua directly inside a browser Web Worker
+ * via WebAssembly (Lua 5.2 + C bitop/zlib shims) with zero server, zero cost, and
+ * zero user configuration. Optionally supports a self-hosted external HTTP worker
+ * configured under Engine Settings -> Advanced.
  */
 
 (function (global) {
   'use strict';
 
   const STORAGE_KEY = 'pob2_studio_live_engine_v1';
+  const WORKER_SCRIPT = 'js/pob2-wasm-worker.js';
+
+  let worker = null;
+  let workerReady = false;
+  let workerInfo = null;
+  let reqSeq = 0;
+  const pending = new Map();
+  const progressListeners = new Set();
 
   function getConfig() {
     try {
@@ -34,8 +45,114 @@
     return clean;
   }
 
+  function isWasmSupported() {
+    return typeof Worker !== 'undefined' && typeof WebAssembly !== 'undefined';
+  }
+
+  function getMode() {
+    const cfg = getConfig();
+    if (cfg.endpoint) return 'http';
+    return isWasmSupported() ? 'wasm' : 'static';
+  }
+
   function isConfigured() {
-    return Boolean(getConfig().endpoint);
+    return getMode() !== 'static';
+  }
+
+  function isWasmReady() {
+    return workerReady;
+  }
+
+  function getWasmInfo() {
+    return workerInfo;
+  }
+
+  function onProgress(fn) {
+    if (typeof fn === 'function') progressListeners.add(fn);
+    return () => progressListeners.delete(fn);
+  }
+
+  function emitProgress(evt) {
+    for (const fn of progressListeners) {
+      try {
+        fn(evt);
+      } catch (_) {}
+    }
+  }
+
+  function ensureWorker() {
+    if (worker) return worker;
+    if (!isWasmSupported()) {
+      throw new Error('Web Workers or WebAssembly are not supported in this browser.');
+    }
+    worker = new Worker(WORKER_SCRIPT);
+    worker.onmessage = (event) => {
+      const msg = event.data || {};
+      if (msg.type === 'progress') {
+        emitProgress(msg);
+        return;
+      }
+      const entry = pending.get(msg.id);
+      if (!entry) return;
+      pending.delete(msg.id);
+      if (msg.type === 'error') {
+        entry.reject(new Error(msg.error || 'PoB2 WASM Worker error'));
+      } else {
+        entry.resolve(msg);
+      }
+    };
+    worker.onerror = (err) => {
+      const message = err && err.message ? err.message : 'PoB2 WASM Worker crashed';
+      workerReady = false;
+      for (const [, entry] of pending) {
+        entry.reject(new Error(message));
+      }
+      pending.clear();
+      worker = null;
+    };
+    return worker;
+  }
+
+  function postWorkerRequest(payload) {
+    const w = ensureWorker();
+    const id = ++reqSeq;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      w.postMessage({ ...payload, id });
+    });
+  }
+
+  async function initWasm(progressCb) {
+    const unsub = progressCb ? onProgress(progressCb) : null;
+    try {
+      const res = await postWorkerRequest({ type: 'init' });
+      workerReady = true;
+      workerInfo = {
+        pob2Version: res.pob2Version || '',
+        pob2Commit: res.pob2Commit || '',
+        bootMs: res.bootMs || 0,
+        cached: Boolean(res.cached),
+      };
+      return workerInfo;
+    } finally {
+      if (unsub) unsub();
+    }
+  }
+
+  async function clearWasmCache() {
+    try {
+      await postWorkerRequest({ type: 'clearCache' });
+    } catch (_) {
+      if (typeof caches !== 'undefined') {
+        await caches.delete('pob2-wasm-cache-v1');
+      }
+    }
+    if (worker) {
+      worker.terminate();
+      worker = null;
+    }
+    workerReady = false;
+    workerInfo = null;
   }
 
   function buildHeaders(token) {
@@ -46,10 +163,10 @@
 
   async function testConnection(endpointOverride, tokenOverride) {
     const cfg = getConfig();
-    const ep = (endpointOverride !== undefined ? String(endpointOverride).trim().replace(/\/+$/, '') : cfg.endpoint);
+    const ep = endpointOverride !== undefined ? String(endpointOverride).trim().replace(/\/+$/, '') : cfg.endpoint;
     const tk = tokenOverride !== undefined ? String(tokenOverride).trim() : cfg.token;
     if (!ep) {
-      return { ok: false, error: 'No Live PoB2 Calc Endpoint configured. Running in 100% static client-side mode.' };
+      return { ok: true, data: { engine: 'In-Browser PoB2 WASM Engine (Lua 5.2)', status: workerReady ? 'ready' : 'standby' } };
     }
     try {
       const res = await fetch(`${ep}/health`, {
@@ -88,49 +205,73 @@
   }
 
   /**
-   * Send decoded XML to the configured headless PoB2 LuaJIT worker for true --groups
-   * per-skill TotalDPS vs CombinedDPS (showAverage) and optional what-if custom mods.
+   * Run live PoB2 calculation via the built-in In-Browser WASM Engine (default)
+   * or an optional external HTTP worker configured in Engine Settings -> Advanced.
    */
   async function runLiveCalculation(xmlText, options = {}) {
-    const cfg = getConfig();
-    if (!cfg.endpoint) {
-      throw new Error('No Live PoB2 Calc Endpoint configured. Open Live Engine Settings to connect a self-hosted worker.');
-    }
     if (!xmlText || !xmlText.includes('<PathOfBuilding')) {
       throw new Error('Valid decoded PoB2 XML is required for live engine calculation.');
     }
 
-    const payload = {
-      xml: xmlText,
-      include_groups: true,
-      mode: options.mode || 'mapping',
-      what_if_mods: Array.isArray(options.whatIfMods) ? options.whatIfMods : [],
-    };
+    const mode = getMode();
+    if (mode === 'http') {
+      const cfg = getConfig();
+      const payload = {
+        xml: xmlText,
+        include_groups: options.includeGroups !== false,
+        mode: options.mode || 'mapping',
+        what_if_mods: Array.isArray(options.whatIfMods) ? options.whatIfMods : [],
+      };
+      const res = await fetch(`${cfg.endpoint}/api/calc`, {
+        method: 'POST',
+        headers: buildHeaders(cfg.token),
+        body: JSON.stringify(payload),
+      });
+      const text = await res.text();
+      let json;
+      try {
+        json = JSON.parse(text);
+      } catch (_) {
+        throw new Error(`Worker returned non-JSON response (HTTP ${res.status}).`);
+      }
+      if (!res.ok) {
+        throw new Error(json.error || `Worker calculation failed (HTTP ${res.status}).`);
+      }
+      return json;
+    }
 
-    const res = await fetch(`${cfg.endpoint}/api/calc`, {
-      method: 'POST',
-      headers: buildHeaders(cfg.token),
-      body: JSON.stringify(payload),
-    });
+    if (mode !== 'wasm') {
+      throw new Error('WebAssembly is not supported in this browser, and no external HTTP worker is configured.');
+    }
 
-    const text = await res.text();
-    let json;
+    const unsub = typeof options.onProgress === 'function' ? onProgress(options.onProgress) : null;
     try {
-      json = JSON.parse(text);
-    } catch (_) {
-      throw new Error(`Worker returned non-JSON response (HTTP ${res.status}).`);
+      const res = await postWorkerRequest({
+        type: 'calc',
+        xml: xmlText,
+        includeGroups: options.includeGroups !== false,
+        includeFlasksOff: Boolean(options.includeFlasksOff),
+        whatIfMods: Array.isArray(options.whatIfMods) ? options.whatIfMods : [],
+      });
+      workerReady = true;
+      return res.data;
+    } finally {
+      if (unsub) unsub();
     }
-    if (!res.ok) {
-      throw new Error(json.error || `Worker calculation failed (HTTP ${res.status}).`);
-    }
-    return json;
   }
 
   global.PoB2LiveEngine = {
     STORAGE_KEY,
     getConfig,
     saveConfig,
+    getMode,
     isConfigured,
+    isWasmSupported,
+    isWasmReady,
+    getWasmInfo,
+    onProgress,
+    initWasm,
+    clearWasmCache,
     testConnection,
     computeLiveVsXmlDeltas,
     runLiveCalculation,

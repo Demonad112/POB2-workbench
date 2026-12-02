@@ -1,18 +1,40 @@
 # PoB2 Build Studio (PoB2 Workbench)
 
-A dark-fantasy, 100% client-side **Path of Building 2 (PoB2)** Build Codex, Side-by-Side Diff Studio, Boss Readiness Matrix, Progression Timeline, and Build Card Exporter hosted on GitHub Pages — with an optional self-hosted Live LuaJIT Engine Bridge.
+A dark-fantasy, 100% client-side **Path of Building 2 (PoB2)** Build Codex, In-Browser WebAssembly Calculation Engine, Side-by-Side Diff Studio, Boss Readiness Matrix, Progression Timeline, and Build Card Exporter hosted on GitHub Pages.
 
 **Live Site:** `https://demonad112.github.io/POB2-workbench/`
 
 ## Features
 
+- **In-Browser WebAssembly (WASM) PoB2 Lua Engine (Zero-Config Default):** Runs real `PathOfBuildingCommunity/PathOfBuilding-PoE2` (`HeadlessWrapper.lua`) directly inside a dedicated browser Web Worker via Lua 5.2.4 compiled to WebAssembly (`wasm/pob2-lua.wasm` + stripped `wasm/pob2-data.tar.gz`, ~4.7 MB total, cached locally in Cache Storage for <1s repeat loads). Unlocks true per-skill `--groups` `TotalDPS` vs. `CombinedDPS` (`showAverage` per-use tags), live-vs-XML defence deltas, **Flasks & Charms OFF** boss stress-test recalculations, and real custom-modifier **What-If** simulations with zero server, zero cost, and zero setup.
 - **Side-by-Side Build Diff Studio (`Compare (VS)`):** Load any two builds (drag-and-drop `.txt`/`.xml`, share codes, Recent Builds, or 1-click Sample Baseline vs. Upgraded) to view emerald/ember delta bars, a 6-axis combat & defence radar chart, segmented Resistance & Attribute gauges, and automated Support Gem & Gear Slot diffs.
 - **URL Hash Sharing & Link Import:** Generate shareable `#build=<code_or_compressed>` and `#compare=<A>|<B>` links directly from the browser, or paste `pobb.in` links and raw PoB2 XML directly into the loader.
-- **Boss Readiness & Pinnacle Survivability Matrix:** Benchmark Physical, Fire, Cold, Lightning, and Chaos Max Hit Taken against editable **T15 Map Boss**, **Pinnacle Boss**, and **Uber Pinnacle Boss** thresholds with a **Flask & Charm OFF** stress-test toggle and one-shot bottleneck remediation callouts.
+- **Boss Readiness & Pinnacle Survivability Matrix:** Benchmark Physical, Fire, Cold, Lightning, and Chaos Max Hit Taken against editable **T15 Map Boss**, **Pinnacle Boss**, and **Uber Pinnacle Boss** thresholds with a **Flask & Charm OFF** stress-test toggle (using live WASM recalculation when loaded) and one-shot bottleneck remediation callouts.
 - **Multi-Snapshot Progression Timeline:** Track 2–6 character milestones (e.g., Act 6 -> Early Maps -> T15 Farm -> Pinnacle Bossing) with multi-series Chart.js curves (Full DPS, Total EHP, Life + ES, Chaos Res) and biggest-jump table highlights.
 - **Discord / Reddit Build Card PNG Exporter:** Render and download a crisp **1200×675** dark-fantasy obsidian-and-brass summary card directly from an HTML5 Canvas.
 - **Mapping vs. Bossing Support Gem Optimizer:** Toggle between Mapping and Bossing modes (with optional Lineage supports) while enforcing sustained-vs-finisher mechanics (`Culmination` and `Rageforged` reserved for one-use payoff skills).
-- **Optional Live Headless PoB2 Engine Bridge (`worker/`):** Zero backend required by default. When connected to a self-hosted `PathOfBuilding-PoE2` LuaJIT worker, unlocks true per-skill `--groups` TotalDPS vs. CombinedDPS (`showAverage` per-use tags), live-vs-XML defence deltas, and real custom-modifier What-If simulations.
+
+## How the In-Browser WASM Engine Works
+
+1. **Instant Static Decode First:** Pasting or uploading a PoB2 code decodes and renders the full Build Codex immediately in JavaScript (`js/pob2-decoder.js`) with zero wait.
+2. **On-Demand WASM Web Worker (`js/pob2-wasm-worker.js`):** Clicking **Run Live Calc** (or preloading in **Engine Settings**) fetches `wasm/pob2-data.tar.gz` (~4.7 MB — 1,009 headless `.lua` files stripped of textures/art) and `wasm/pob2-lua.wasm` (258 KB), persists them in browser **Cache Storage**, unpacks the bundle into Emscripten `MEMFS`, and boots `HeadlessWrapper.lua` once per session.
+3. **Fast Persistent Recalculations:** Because the Lua 5.2 VM stays warm in the Web Worker, subsequent builds, What-If custom modifiers, and Flasks & Charms OFF stress-tests execute locally in ~0.3–2 seconds without re-downloading.
+4. **Architecture Blueprint:** See [`docs/wasm-engine-architecture.md`](docs/wasm-engine-architecture.md) for the Lua runtime comparison, C shim details (`bit`, `zlib` `Deflate`/`Inflate`, `GetTime`, `lua-utf8`), Pluto-to-Lua 5.2 transpilation, and Worker message protocol.
+
+## Refreshing the PoB2 Data Pack After Game Patches
+
+When `PathOfBuildingCommunity/PathOfBuilding-PoE2` releases a new game patch or passive tree update, refresh the data bundle in one command:
+
+```bash
+# Option A: Refresh only the stripped PoB2 Lua data pack (requires only python3 + git)
+git clone --depth 1 https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2.git /tmp/pob2
+python3 scripts/package_pob2_data.py /tmp/pob2 wasm/
+
+# Option B: Full rebuild of both the Lua 5.2 WASM binary and PoB2 data pack (requires Emscripten)
+./scripts/build-pob2-wasm.sh
+```
+
+Commit the updated `wasm/pob2-data.tar.gz` and `wasm/pob2-data-manifest.json` and push to `main`. The version hash in `pob2-data-manifest.json` automatically invalidates old browser caches for returning visitors.
 
 ## GitHub Pages Deployment
 
@@ -22,40 +44,12 @@ Automatic deployment is configured in `.github/workflows/pages.yml` on every pus
 2. In GitHub, open **Settings -> Pages** and ensure **Source** is set to **GitHub Actions**.
 3. The live static app publishes to `https://demonad112.github.io/POB2-workbench/`.
 
-## Optional: Self-Hosting the Live Headless PoB2 Engine (`worker/`)
+## Optional: External Self-Hosted LuaJIT Worker (`worker/`)
 
-The frontend stays 100% static on GitHub Pages. To enable real LuaJIT `--groups` calculations and What-If affix simulations, deploy the included `worker/` container and paste its URL into **Live Engine Settings** in the top bar.
-
-### Option A — Local Docker
+In-Browser WASM is the zero-config default. Power users who prefer a dedicated native LuaJIT backend can still deploy `worker/` (Docker, Fly.io, or Render) and configure its URL under **Live Engine -> Advanced: Optional External HTTP Worker Override**.
 
 ```bash
 cd worker
 docker build -t pob2-live-worker .
 docker run -p 8080:8080 -e ALLOWED_ORIGIN="https://demonad112.github.io" pob2-live-worker
 ```
-
-Then set **Live PoB2 Calc Endpoint** in the UI to `http://localhost:8080`.
-
-### Option B — Fly.io
-
-```bash
-cd worker
-fly launch --name pob2-studio-worker --no-deploy
-fly secrets set ALLOWED_ORIGIN="https://demonad112.github.io" API_TOKEN="your-secret-token"
-fly deploy
-```
-
-### Option C — Render
-
-1. Create a new **Web Service** on Render pointing to this repository with **Root Directory** set to `worker` and **Runtime** set to **Docker**.
-2. Add environment variables:
-   - `ALLOWED_ORIGIN=https://demonad112.github.io`
-   - `API_TOKEN=<optional-bearer-token>`
-3. Copy your Render service URL (e.g., `https://pob2-worker.onrender.com`) into **Live Engine Settings** inside PoB2 Build Studio.
-
-### Worker API Contract
-
-- `GET /health` -> `{"status":"ok","engine":"PathOfBuilding-PoE2","pob2_src_present":true}`
-- `POST /api/calc`
-  - Request JSON: `{"xml": "<PathOfBuilding2>...</PathOfBuilding2>", "include_groups": true, "what_if_mods": ["+20% to Chaos Resistance"]}`
-  - Response JSON: `{"groups": [...], "defences_live": {...}, "what_if_results": [...]}`

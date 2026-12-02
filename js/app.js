@@ -742,7 +742,22 @@
     if (!currentBuild || !globalThis.PoB2BossMatrix || !$('bossChannelGrid')) return;
     const preset = PoB2BossMatrix.BOSS_PRESETS[currentBossPreset];
     const thresholds = getActiveBossThresholds();
-    const result = PoB2BossMatrix.evaluateBossReadiness(currentBuild, thresholds, bossStressUnbuffed);
+    const result = PoB2BossMatrix.evaluateBossReadiness(
+      currentBuild,
+      thresholds,
+      bossStressUnbuffed,
+      currentBuild._wasmFlasksOffDefences || null
+    );
+    const stressBadge = $('bossStressSourceBadge');
+    if (stressBadge) {
+      if (!bossStressUnbuffed) {
+        stressBadge.hidden = true;
+      } else {
+        stressBadge.hidden = false;
+        stressBadge.textContent = result.stressSource === 'wasm' ? 'Live WASM Recalc' : 'Static Estimate';
+        stressBadge.className = `tag-chip ${result.stressSource === 'wasm' ? 'tag-safe' : 'tag-mode'}`;
+      }
+    }
     const { fmtNum } = PoB2Optimizer;
 
     if ($('bossPresetDesc') && preset) {
@@ -1506,9 +1521,37 @@
     });
 
     if ($('toggleBossUnbuffed')) {
-      $('toggleBossUnbuffed').addEventListener('change', (e) => {
-        bossStressUnbuffed = e.target.checked;
+      $('toggleBossUnbuffed').addEventListener('change', async (e) => {
+        bossStressUnbuffed = Boolean(e.target.checked);
         renderBossReadiness();
+        if (
+          bossStressUnbuffed &&
+          currentBuild &&
+          currentBuild.raw_xml &&
+          !currentBuild._wasmFlasksOffDefences &&
+          globalThis.PoB2LiveEngine &&
+          PoB2LiveEngine.getMode() === 'wasm' &&
+          PoB2LiveEngine.isWasmReady()
+        ) {
+          const badge = $('bossStressSourceBadge');
+          if (badge) {
+            badge.hidden = false;
+            badge.textContent = 'Recalculating via WASM…';
+            badge.className = 'tag-chip tag-mode';
+          }
+          try {
+            const data = await PoB2LiveEngine.runLiveCalculation(currentBuild.raw_xml, {
+              includeGroups: false,
+              includeFlasksOff: true,
+            });
+            if (data && data.flasks_off_defences) {
+              currentBuild._wasmFlasksOffDefences = data.flasks_off_defences;
+            }
+          } catch (_) {
+            // Fall back cleanly to static heuristic estimate
+          }
+          renderBossReadiness();
+        }
       });
     }
 
@@ -1632,17 +1675,55 @@
       });
     }
 
-    // Live Headless PoB2 Engine Bridge (Rank #8)
+    // Live Headless PoB2 Engine Bridge (In-Browser WASM Default + Optional HTTP Override)
+    function updateLiveProgress(evt) {
+      const wrap = $('liveEngineProgress');
+      const msgEl = $('liveEngineProgressMsg');
+      const pctEl = $('liveEngineProgressPct');
+      const fillEl = $('liveEngineProgressFill');
+      if (!wrap) return;
+      if (!evt) {
+        wrap.hidden = true;
+        return;
+      }
+      wrap.hidden = false;
+      const pct = Math.max(0, Math.min(100, Number(evt.percent) || 0));
+      if (msgEl && evt.message) msgEl.textContent = evt.message;
+      if (pctEl) pctEl.textContent = `${pct}%`;
+      if (fillEl) fillEl.style.width = `${pct}%`;
+    }
+
     function refreshEngineStatusUi() {
       if (!globalThis.PoB2LiveEngine) return;
       const cfg = PoB2LiveEngine.getConfig();
+      const mode = PoB2LiveEngine.getMode();
+      const wasmReady = PoB2LiveEngine.isWasmReady();
       const dot = $('engineStatusDot');
-      if (dot) dot.classList.toggle('is-connected', Boolean(cfg.endpoint));
+      if (dot) dot.classList.toggle('is-connected', mode === 'http' || wasmReady || mode === 'wasm');
+
+      const badge = $('wasmModalBadge');
+      if (badge) {
+        if (mode === 'http') {
+          badge.textContent = 'Overridden by HTTP';
+          badge.className = 'tag-chip tag-mode';
+        } else if (wasmReady) {
+          badge.textContent = 'Loaded & Ready';
+          badge.className = 'tag-chip tag-safe';
+        } else {
+          badge.textContent = 'Default (Ready on Click)';
+          badge.className = 'tag-chip tag-safe';
+        }
+      }
+
       const desc = $('liveEngineStatusDesc');
       if (desc) {
-        desc.innerHTML = cfg.endpoint
-          ? `Connected endpoint: <code>${escapeHtml(cfg.endpoint)}</code>. Click <strong>Run Live LuaJIT Calc</strong> to fetch true per-skill <code>--groups</code> DPS and What-If gains.`
-          : 'Static client-side mode active (zero backend required). Connect an optional self-hosted LuaJIT worker in Live Engine Settings for true per-skill <code>--groups</code> TotalDPS vs. CombinedDPS and real affix What-If simulations.';
+        if (mode === 'http') {
+          desc.innerHTML = `External HTTP worker active: <code>${escapeHtml(cfg.endpoint)}</code>. Click <strong>Run Live Calc</strong> to fetch per-skill <code>--groups</code> DPS and What-If gains.`;
+        } else if (wasmReady) {
+          desc.innerHTML = '<strong>In-Browser PoB2 WASM Engine loaded</strong> (cached locally). Click <strong>Run Live Calc</strong> for instant per-skill <code>--groups</code> TotalDPS vs. CombinedDPS, live-vs-XML deltas, and What-If simulations.';
+        } else {
+          desc.innerHTML = 'In-Browser WASM Engine ready (zero server, zero config). Click <strong>Run Live Calc</strong> to run real <code>PathOfBuilding-PoE2</code> calculations locally (~4.7 MB download, cached after first run).';
+        }
       }
     }
 
@@ -1652,6 +1733,10 @@
       $('engineEndpointInput').value = cfg.endpoint;
       $('engineTokenInput').value = cfg.token;
       $('engineTestResult').textContent = '';
+      if ($('engineAdvancedDetails')) {
+        $('engineAdvancedDetails').open = Boolean(cfg.endpoint);
+      }
+      refreshEngineStatusUi();
       $('engineSettingsModal').hidden = false;
     }
 
@@ -1668,12 +1753,47 @@
       });
     }
 
+    if ($('btnPreloadWasm')) {
+      $('btnPreloadWasm').addEventListener('click', async () => {
+        const resEl = $('engineTestResult');
+        const btn = $('btnPreloadWasm');
+        btn.disabled = true;
+        resEl.style.color = '#9c9689';
+        resEl.textContent = 'Initializing PoB2 WASM Engine…';
+        try {
+          const info = await PoB2LiveEngine.initWasm((evt) => {
+            resEl.textContent = `${evt.message} (${evt.percent}%)`;
+            updateLiveProgress(evt);
+          });
+          resEl.style.color = '#8ee0b2';
+          resEl.textContent = `PoB2 WASM Engine ready (${(info.bootMs / 1000).toFixed(1)}s${info.cached ? ', from browser cache' : ', cached for future visits'}).`;
+          refreshEngineStatusUi();
+          setTimeout(() => updateLiveProgress(null), 1500);
+        } catch (err) {
+          resEl.style.color = '#f4a4a1';
+          resEl.textContent = err.message || String(err);
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    }
+
+    if ($('btnClearWasmCache')) {
+      $('btnClearWasmCache').addEventListener('click', async () => {
+        const resEl = $('engineTestResult');
+        await PoB2LiveEngine.clearWasmCache();
+        refreshEngineStatusUi();
+        resEl.style.color = '#9c9689';
+        resEl.textContent = 'Local WASM cache cleared. The data pack will re-download on next Live Calc.';
+      });
+    }
+
     if ($('btnSaveEngineSettings')) {
       $('btnSaveEngineSettings').addEventListener('click', () => {
         PoB2LiveEngine.saveConfig($('engineEndpointInput').value, $('engineTokenInput').value);
         refreshEngineStatusUi();
         $('engineTestResult').style.color = '#8ee0b2';
-        $('engineTestResult').textContent = 'Settings saved in this browser.';
+        $('engineTestResult').textContent = 'External worker override saved in this browser.';
       });
     }
 
@@ -1683,8 +1803,8 @@
         $('engineEndpointInput').value = '';
         $('engineTokenInput').value = '';
         refreshEngineStatusUi();
-        $('engineTestResult').style.color = '#9c9689';
-        $('engineTestResult').textContent = 'Reset to 100% static client-side mode.';
+        $('engineTestResult').style.color = '#8ee0b2';
+        $('engineTestResult').textContent = 'Switched back to zero-config In-Browser WASM Engine.';
       });
     }
 
@@ -1713,28 +1833,39 @@
 
         if (!currentBuild?.raw_xml) {
           errEl.hidden = false;
-          errEl.textContent = 'Decode a build first before running Live LuaJIT Calc.';
-          return;
-        }
-        if (!PoB2LiveEngine.isConfigured()) {
-          openEngineModal();
+          errEl.textContent = 'Decode a build first before running Live Calc.';
           return;
         }
 
         const btn = $('btnRunLiveCalc');
         const origLabel = btn.textContent;
         btn.disabled = true;
-        btn.textContent = 'Calculating...';
+        btn.textContent = PoB2LiveEngine.getMode() === 'wasm' && !PoB2LiveEngine.isWasmReady()
+          ? 'Loading WASM…'
+          : 'Calculating…';
 
         try {
           const whatIfMods = ($('whatIfInput')?.value || '')
             .split(/\r?\n/)
             .map((l) => l.trim())
             .filter(Boolean);
+
           const data = await PoB2LiveEngine.runLiveCalculation(currentBuild.raw_xml, {
             mode: currentMode,
             whatIfMods,
+            includeGroups: true,
+            includeFlasksOff: true,
+            onProgress: (evt) => {
+              updateLiveProgress(evt);
+              if (evt.stage === 'boot') btn.textContent = 'Booting PoB2…';
+            },
           });
+
+          refreshEngineStatusUi();
+          if (data.flasks_off_defences) {
+            currentBuild._wasmFlasksOffDefences = data.flasks_off_defences;
+            renderBossReadiness();
+          }
 
           const { fmtCompact, fmtNum } = PoB2Optimizer;
           resWrap.hidden = false;
@@ -1756,7 +1887,7 @@
                 </tr>`
                 )
                 .join('')
-            : '<tr><td colspan="7">No active skill groups returned by worker.</td></tr>';
+            : '<tr><td colspan="7">No active skill groups returned by engine.</td></tr>';
 
           // Render live-vs-XML defence deltas
           const deltas = PoB2LiveEngine.computeLiveVsXmlDeltas(currentBuild.stats, data.defences_live || {});
@@ -1785,8 +1916,11 @@
                 </div>`
                 )
                 .join('')
-            : '<div class="diag-item sev-info"><div class="diag-detail" style="margin-top:0">Add custom modifier lines above and re-run to test exact LuaJIT What-If gains.</div></div>';
+            : '<div class="diag-item sev-info"><div class="diag-detail" style="margin-top:0">Add custom modifier lines above and click Run Live Calc to test exact PoB2 What-If gains.</div></div>';
+
+          setTimeout(() => updateLiveProgress(null), 1200);
         } catch (err) {
+          updateLiveProgress(null);
           errEl.hidden = false;
           errEl.textContent = err.message || String(err);
         } finally {

@@ -2,7 +2,8 @@
  * PoB2 Boss Readiness & Pinnacle Survivability Matrix (Rank #3)
  * Benchmarks Physical, Fire, Cold, Lightning, and Chaos Max Hit Taken against
  * editable T15 Map Boss, Pinnacle Boss, and Uber Pinnacle Boss presets,
- * with a Flask & Charm ON vs. OFF stress-test toggle and bottleneck callouts.
+ * with a Flask & Charm ON vs. OFF stress-test toggle (using real WASM
+ * recalculation when available, or static heuristic fallback) and bottleneck callouts.
  */
 
 (function (global) {
@@ -114,7 +115,6 @@
       }
     }
 
-    // If active flasks/charms exist with generic utility mods, apply a modest 8% unbuffed stress margin
     if (activeItems.length > 0 && notes.length === 0) {
       penalties.physical = 0.92;
       penalties.fire = 0.92;
@@ -159,14 +159,24 @@
     return `Increase Maximum ${channelKey[0].toUpperCase() + channelKey.slice(1)} Resistance (+% Max Res) or raw Life + Energy Shield pool to gain ${Math.round(deficit).toLocaleString()} more Max Hit.`;
   }
 
-  function evaluateBossReadiness(build, thresholds, stressTestUnbuffed) {
+  function evaluateBossReadiness(build, thresholds, stressTestUnbuffed, liveUnbuffedDefences) {
     const st = (build && build.stats) || {};
     const fc = analyzeFlasksAndCharms(build);
+    const hasWasmUnbuffed = Boolean(
+      stressTestUnbuffed &&
+      liveUnbuffedDefences &&
+      Number(liveUnbuffedDefences.PhysicalMaximumHitTaken) > 0
+    );
 
     const rows = CHANNELS.map((ch) => {
       const rawMaxHit = toNum(st[ch.stat], 0);
-      const mult = stressTestUnbuffed ? fc.penalties[ch.key] : 1;
-      const effectiveMaxHit = Math.round(rawMaxHit * mult);
+      let effectiveMaxHit;
+      if (hasWasmUnbuffed) {
+        effectiveMaxHit = Math.round(toNum(liveUnbuffedDefences[ch.stat], rawMaxHit));
+      } else {
+        const mult = stressTestUnbuffed ? fc.penalties[ch.key] : 1;
+        effectiveMaxHit = Math.round(rawMaxHit * mult);
+      }
       const target = Math.max(1000, toNum(thresholds[ch.key], 10000));
       const ratio = effectiveMaxHit / target;
       const headroom = effectiveMaxHit - target;
@@ -191,7 +201,7 @@
         resLabel: ch.resLabel,
         resVal,
         overVal,
-        unbuffedDrop: stressTestUnbuffed ? rawMaxHit - effectiveMaxHit : 0,
+        unbuffedDrop: stressTestUnbuffed ? Math.max(0, rawMaxHit - effectiveMaxHit) : 0,
       };
     });
 
@@ -209,6 +219,7 @@
       passCount,
       totalCount: rows.length,
       rows,
+      stressSource: hasWasmUnbuffed ? 'wasm' : stressTestUnbuffed ? 'heuristic' : 'xml',
       bottleneck: {
         ...bottleneck,
         hint:
