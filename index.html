@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PoB2 Workbench — Path of Building 2 Build Codex &amp; Optimizer</title>
+  <meta name="description" content="Upload or paste Path of Building 2 (PoB2) share codes directly in your browser. Inspect full stats, damage pipelines, survivability diagnostics, Mapping vs. Bossing support swaps, and slot-by-slot gear audits." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <script defer src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <script defer src="js/pob2-decoder.js"></script>
+  <script defer src="js/pob2-optimizer.js"></script>
+  <script defer src="js/sample-build.js"></script>
+  <script defer src="js/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-sigil" aria-hidden="true">◆</span>
+        <div class="brand-text">
+          <span class="brand-title">PoB2 Workbench</span>
+          <span class="brand-sub">Path of Building 2 Build Codex</span>
+        </div>
+      </div>
+
+      <div class="topbar-controls" id="codexHeaderControls" hidden>
+        <div class="mode-switch" role="group" aria-label="Optimization mode">
+          <button type="button" class="mode-btn is-active" data-mode="mapping">Mapping</button>
+          <button type="button" class="mode-btn" data-mode="bossing">Bossing</button>
+        </div>
+        <button type="button" class="btn btn-secondary" id="btnDownloadMd">Export Markdown</button>
+        <button type="button" class="btn btn-ghost" id="btnNewBuild">Load Another Build</button>
+      </div>
+
+      <div class="topbar-controls" id="landingHeaderControls">
+        <button type="button" class="btn btn-secondary" id="btnLoadSampleTop">Try Sample Build</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="page-shell">
+    <!-- UPLOAD / LANDING VIEW -->
+    <section id="uploadView" class="upload-view" aria-label="Upload or paste PoB2 code">
+      <div class="hero-block">
+        <h1>Decode and inspect Path of Building 2 builds in your browser</h1>
+        <p class="hero-lead">
+          Drop an exported <code>.txt</code> or <code>.xml</code> file, or paste a PoB2 share code below. Everything decompresses locally in your browser — no server upload required.
+        </p>
+      </div>
+
+      <div class="upload-grid">
+        <div class="forge-panel upload-panel">
+          <div id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="Drop PoB2 file here or click to browse">
+            <input type="file" id="fileInput" accept=".txt,.xml,.pob,text/plain,application/xml" hidden />
+            <div class="drop-icon" aria-hidden="true">
+              <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                <path d="M12 16V4m0 0-4 4m4-4 4 4" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </div>
+            <p class="drop-title">Drop a PoB2 <code>.txt</code> or <code>.xml</code> export here</p>
+            <p class="drop-hint">Or click to choose a file from your device</p>
+          </div>
+
+          <div class="divider-or"><span>or paste share code directly</span></div>
+
+          <label for="codeInput" class="sr-only">PoB2 Share Code or XML</label>
+          <textarea
+            id="codeInput"
+            class="code-textarea"
+            rows="5"
+            spellcheck="false"
+            placeholder="Paste your Path of Building 2 share code (eNrt...) or raw XML here..."
+          ></textarea>
+
+          <div id="uploadError" class="error-banner" role="alert" hidden></div>
+
+          <div class="upload-actions">
+            <button type="button" class="btn btn-primary" id="btnDecode">Decode &amp; Inspect Build</button>
+            <button type="button" class="btn btn-secondary" id="btnLoadSample">Load Sample Invoker Monk</button>
+          </div>
+        </div>
+
+        <aside class="forge-panel capabilities-panel">
+          <h2>What the Codex audits</h2>
+          <ul class="cap-list">
+            <li>
+              <strong>Full Client-Side Decode</strong>
+              <span>Decompresses standard base64url + zlib PoB2 share codes with tolerant recovery if a pasted code was truncated.</span>
+            </li>
+            <li>
+              <strong>Mapping vs. Bossing Support Engine</strong>
+              <span>Separates clear links from single-target swaps and enforces sustained-vs-finisher rules — keeping Culmination and Rageforged off spammed skills.</span>
+            </li>
+            <li>
+              <strong>Survivability &amp; OverCap Diagnostics</strong>
+              <span>Flags uncapped elemental resists, tight OverCap (&lt;15%), low Chaos Res, attribute shortfalls, low accuracy, and free Spirit.</span>
+            </li>
+            <li>
+              <strong>Slot-by-Slot Gear Affix Audit</strong>
+              <span>Groups all weapons, armour, jewellery, flasks, charms, and jewels while spotting dead or redundant rare affixes.</span>
+            </li>
+          </ul>
+
+          <div id="recentBuildsBox" class="recent-box" hidden>
+            <h3>Recent builds in this browser</h3>
+            <div id="recentBuildsList" class="recent-list"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- BUILD CODEX DASHBOARD VIEW -->
+    <section id="codexView" class="codex-view" hidden>
+      <div id="warningContainer" class="warning-stack" hidden></div>
+
+      <!-- Character Banner + Hero KPIs -->
+      <div class="forge-panel character-banner">
+        <div class="char-identity">
+          <div class="char-title-row">
+            <h1 id="charTitle">Level —</h1>
+            <span id="charVersionBadge" class="tag-chip"></span>
+            <span id="modeBadge" class="tag-chip tag-mode">Mapping Mode</span>
+          </div>
+          <div class="char-meta-row" id="charMetaRow"></div>
+        </div>
+
+        <div class="kpi-strip" id="kpiStrip"></div>
+      </div>
+
+      <!-- Navigation Tabs -->
+      <nav class="codex-tabs" role="tablist" aria-label="Build Codex sections">
+        <button type="button" role="tab" class="tab-btn is-active" data-tab="overview" aria-selected="true">Overview &amp; Defences</button>
+        <button type="button" role="tab" class="tab-btn" data-tab="skills" aria-selected="false">Skills &amp; Optimizer</button>
+        <button type="button" role="tab" class="tab-btn" data-tab="gear" aria-selected="false">Gear Workbench</button>
+        <button type="button" role="tab" class="tab-btn" data-tab="tree" aria-selected="false">Tree, Config &amp; Notes</button>
+        <button type="button" role="tab" class="tab-btn" data-tab="export" aria-selected="false">Export &amp; Share</button>
+      </nav>
+
+      <!-- TAB 1: OVERVIEW & DEFENCES -->
+      <div class="tab-panel is-active" id="tab-overview" role="tabpanel">
+        <div class="two-col">
+          <div class="forge-panel">
+            <div class="panel-head">
+              <h2>Survivability &amp; Bottleneck Diagnostics</h2>
+              <span id="alertCountBadge" class="tag-chip"></span>
+            </div>
+            <div id="diagnosticsList" class="diag-list"></div>
+          </div>
+
+          <div class="forge-panel">
+            <div class="panel-head">
+              <h2>Resistances &amp; OverCap</h2>
+              <span class="panel-note">Target: 75% cap (+15% OverCap buffer)</span>
+            </div>
+            <div id="resGauges" class="res-gauges"></div>
+
+            <div class="sub-head">
+              <h3>Max Hit Taken</h3>
+            </div>
+            <div class="chart-wrap">
+              <canvas id="maxHitChart" aria-label="Max Hit Taken by damage type"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="forge-panel">
+            <div class="panel-head">
+              <h2>Main Skill Damage Pipeline</h2>
+              <span id="mainSkillNameBadge" class="tag-chip"></span>
+            </div>
+            <div id="damagePipeline" class="pipeline-grid"></div>
+            <div id="fullDpsBreakdownWrap" class="sub-section" hidden>
+              <h3>Full DPS Breakdown</h3>
+              <div class="table-scroll">
+                <table class="data-table" id="fullDpsTable">
+                  <thead>
+                    <tr>
+                      <th>Skill</th>
+                      <th>Source / Part</th>
+                      <th class="num">DPS</th>
+                      <th class="num">Share</th>
+                    </tr>
+                  </thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="forge-panel">
+            <div class="panel-head">
+              <h2>Pools, Avoidance &amp; Recovery</h2>
+            </div>
+            <div id="defenceMetrics" class="metrics-grid"></div>
+            <div class="sub-section">
+              <h3>Attributes, Charges &amp; Active Buffs</h3>
+              <div id="attrBuffsGrid" class="attr-buffs"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: SKILLS & OPTIMIZER -->
+      <div class="tab-panel" id="tab-skills" role="tabpanel" hidden>
+        <div class="forge-panel optimizer-bar">
+          <div>
+            <h2>Support Gem Optimizer — <span id="optModeHeading">Mapping Mode</span></h2>
+            <p class="panel-desc" id="optModeDesc">
+              Preserves clear and AoE coverage supports while flagging weak damage links and filtering out combo/rage-consuming supports on spammed skills.
+            </p>
+          </div>
+          <label class="toggle-control">
+            <input type="checkbox" id="toggleLineage" />
+            <span>Include Lineage supports</span>
+          </label>
+        </div>
+
+        <div id="optimizerCards" class="opt-grid"></div>
+
+        <div class="forge-panel">
+          <div class="panel-head">
+            <h2>All Socket Groups &amp; Gem Links</h2>
+            <span id="skillCountBadge" class="tag-chip"></span>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table" id="skillsTable">
+              <thead>
+                <tr>
+                  <th>Grp</th>
+                  <th>Active Skill</th>
+                  <th>Tags / Slot</th>
+                  <th>Linked Gems (Level / Quality)</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: GEAR WORKBENCH -->
+      <div class="tab-panel" id="tab-gear" role="tabpanel" hidden>
+        <div class="forge-panel">
+          <div class="panel-head">
+            <h2>Slot-by-Slot Rare Affix Audit</h2>
+            <span class="panel-note">Flags dead mods, redundant sustain, and excess OverCap</span>
+          </div>
+          <div id="gearAuditGrid" class="audit-grid"></div>
+        </div>
+
+        <div class="forge-panel">
+          <div class="panel-head">
+            <h2>Equipped &amp; Socketed Items</h2>
+            <div id="gearGroupFilters" class="filter-pills"></div>
+          </div>
+          <div id="gearGroupsContainer" class="gear-groups"></div>
+        </div>
+      </div>
+
+      <!-- TAB 4: TREE, CONFIG & NOTES -->
+      <div class="tab-panel" id="tab-tree" role="tabpanel" hidden>
+        <div class="two-col">
+          <div class="forge-panel">
+            <div class="panel-head">
+              <h2>Passive Tree Summary</h2>
+            </div>
+            <div id="treeSummary" class="metrics-grid"></div>
+          </div>
+
+          <div class="forge-panel">
+            <div class="panel-head">
+              <h2>Configuration &amp; Campaign Quest Rewards</h2>
+            </div>
+            <div id="configSummary" class="config-summary"></div>
+          </div>
+        </div>
+
+        <div class="forge-panel">
+          <div class="panel-head">
+            <h2>Build Notes</h2>
+          </div>
+          <pre id="buildNotes" class="notes-block"></pre>
+        </div>
+      </div>
+
+      <!-- TAB 5: EXPORT & SHARE -->
+      <div class="tab-panel" id="tab-export" role="tabpanel" hidden>
+        <div class="two-col">
+          <div class="forge-panel">
+            <div class="panel-head">
+              <h2>Download Deliverables</h2>
+            </div>
+            <p class="panel-desc">Export the decoded build breakdown, optimizer recommendations, or raw PoB2 XML directly from your browser.</p>
+            <div class="export-actions">
+              <button type="button" class="btn btn-primary" id="btnExportMdPanel">Download Decoded Markdown (.md)</button>
+              <button type="button" class="btn btn-secondary" id="btnExportXml">Download Raw PoB2 XML (.xml)</button>
+              <button type="button" class="btn btn-secondary" id="btnExportJson">Download Structured JSON (.json)</button>
+            </div>
+          </div>
+
+          <div class="forge-panel">
+            <div class="panel-head">
+              <h2>Normalized PoB2 Share Code</h2>
+              <span class="panel-note">Preserves '=' Base64 padding for PoB2 import</span>
+            </div>
+            <textarea id="exportCodeBox" class="code-textarea" rows="5" readonly></textarea>
+            <div class="export-actions">
+              <button type="button" class="btn btn-primary" id="btnCopyCode">Copy Share Code</button>
+              <span id="copyStatus" class="copy-status" role="status"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span>PoB2 Workbench — 100% client-side Path of Building 2 build decoder &amp; optimizer.</span>
+      <a href="https://github.com/Demonad112/POB2-workbench" target="_blank" rel="noopener noreferrer">GitHub Repository</a>
+    </div>
+  </footer>
+</body>
+</html>
