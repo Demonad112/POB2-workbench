@@ -17,6 +17,7 @@
   <script defer src="js/pob2-boss-matrix.js"></script>
   <script defer src="js/pob2-timeline.js"></script>
   <script defer src="js/pob2-card-export.js"></script>
+  <script defer src="js/live-engine.js"></script>
   <script defer src="js/sample-build.js"></script>
   <script defer src="js/app.js"></script>
 </head>
@@ -34,6 +35,7 @@
       <nav class="studio-nav" aria-label="Studio mode">
         <button type="button" class="studio-nav-btn is-active" id="navModeSingle" data-studio-view="single">Build Codex</button>
         <button type="button" class="studio-nav-btn" id="navModeCompare" data-studio-view="compare">Compare (VS)</button>
+        <button type="button" class="studio-nav-btn" id="btnOpenEngineSettings" title="Configure optional Live PoB2 LuaJIT Worker">Live Engine <span id="engineStatusDot" class="engine-dot"></span></button>
       </nav>
 
       <div class="topbar-controls" id="codexHeaderControls" hidden>
@@ -289,6 +291,60 @@
         </div>
 
         <div id="optimizerCards" class="opt-grid"></div>
+
+        <div class="forge-panel live-engine-panel">
+          <div class="panel-head">
+            <div>
+              <h2>Live Headless PoB2 Engine (<code>--groups</code> &amp; What-If Simulator)</h2>
+              <p class="panel-desc" id="liveEngineStatusDesc">Static client-side mode active (zero backend required). Connect an optional self-hosted LuaJIT worker in Live Engine Settings for true per-skill <code>--groups</code> TotalDPS vs. CombinedDPS and real affix What-If simulations.</p>
+            </div>
+            <div class="export-actions" style="margin-top:0">
+              <button type="button" class="btn btn-primary btn-sm" id="btnRunLiveCalc">Run Live LuaJIT Calc</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnConfigureLiveFromTab">Engine Settings</button>
+            </div>
+          </div>
+
+          <div class="what-if-row">
+            <label for="whatIfInput" class="sr-only">What-If custom modifiers (one per line)</label>
+            <textarea id="whatIfInput" class="code-textarea" rows="2" spellcheck="false" placeholder="Optional What-If modifiers (one per line), e.g.:
++20% to Chaos Resistance
++30% to Critical Damage Bonus"></textarea>
+          </div>
+          <div id="liveEngineError" class="error-banner" role="alert" hidden></div>
+
+          <div id="liveEngineResults" class="live-results-wrap" hidden>
+            <div class="sub-section">
+              <h3>Live Per-Skill <code>--groups</code> Breakdown (Sustained vs. Per-Use)</h3>
+              <div class="table-scroll">
+                <table class="data-table" id="liveGroupsTable">
+                  <thead>
+                    <tr>
+                      <th>Grp</th>
+                      <th>Skill</th>
+                      <th>Type</th>
+                      <th class="num">TotalDPS (Sustained)</th>
+                      <th class="num">CombinedDPS</th>
+                      <th class="num">Avg Hit</th>
+                      <th class="num">Speed</th>
+                    </tr>
+                  </thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="two-col" style="margin-top:1rem;margin-bottom:0">
+              <div class="sub-section" style="margin-top:0">
+                <h3>Live vs. XML Defence Deltas</h3>
+                <div id="liveDefenceDeltas" class="metrics-grid"></div>
+              </div>
+              <div class="sub-section" style="margin-top:0">
+                <h3>What-If Modifier Gains</h3>
+                <div id="liveWhatIfList" class="diag-list"></div>
+              </div>
+            </div>
+          </div>
+        </div>
 
         <div class="forge-panel">
           <div class="panel-head">
@@ -615,6 +671,33 @@
       </div>
     </section>
   </main>
+
+  <!-- LIVE ENGINE SETTINGS MODAL (RANK #8) -->
+  <div id="engineSettingsModal" class="studio-modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="engineModalTitle">
+    <div class="forge-panel forge-chamfer studio-modal">
+      <div class="panel-head">
+        <h2 id="engineModalTitle">Live PoB2 Calc Endpoint Settings</h2>
+        <button type="button" class="btn btn-ghost btn-sm" id="btnCloseEngineModal">Close</button>
+      </div>
+      <p class="panel-desc">Leave blank to stay in 100% static GitHub Pages mode. To run true headless PathOfBuilding-PoE2 LuaJIT calculations (<code>--groups</code> + What-If), enter your self-hosted <code>worker/</code> URL (Docker, Fly.io, or Render).</p>
+      <div class="modal-fields">
+        <div class="boss-input-field">
+          <label for="engineEndpointInput">Live PoB2 Calc Endpoint URL</label>
+          <input type="url" id="engineEndpointInput" placeholder="https://your-pob2-worker.fly.dev or http://localhost:8080" />
+        </div>
+        <div class="boss-input-field">
+          <label for="engineTokenInput">Optional Bearer API Token</label>
+          <input type="password" id="engineTokenInput" placeholder="Leave blank if worker API_TOKEN is unset" />
+        </div>
+      </div>
+      <div id="engineTestResult" class="copy-status" style="margin-top:0.75rem" role="status"></div>
+      <div class="export-actions">
+        <button type="button" class="btn btn-primary" id="btnSaveEngineSettings">Save Settings</button>
+        <button type="button" class="btn btn-secondary" id="btnTestEngineConn">Test /health</button>
+        <button type="button" class="btn btn-ghost" id="btnClearEngineSettings">Reset to Static Mode</button>
+      </div>
+    </div>
+  </div>
 
   <footer class="site-footer">
     <div class="footer-inner">

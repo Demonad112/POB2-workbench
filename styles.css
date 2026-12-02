@@ -2014,3 +2014,56 @@ code {
     grid-template-columns: 1fr;
   }
 }
+
+
+/* === LIVE HEADLESS POB2 ENGINE BRIDGE (#8) === */
+.engine-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink-subtle);
+  margin-left: 0.35rem;
+  vertical-align: middle;
+}
+
+.engine-dot.is-connected {
+  background: var(--signal-safe);
+  box-shadow: 0 0 6px rgba(82, 183, 136, 0.75);
+}
+
+.live-engine-panel {
+  margin-bottom: 1.25rem;
+  border-left: 3px solid var(--border-brass);
+}
+
+.what-if-row {
+  margin-top: 0.65rem;
+}
+
+.studio-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(7, 8, 11, 0.78);
+  backdrop-filter: blur(4px);
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+}
+
+.studio-modal-backdrop[hidden] {
+  display: none;
+}
+
+.studio-modal {
+  width: 100%;
+  max-width: 560px;
+}
+
+.modal-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  margin-top: 1rem;
+}

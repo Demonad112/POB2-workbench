@@ -1632,6 +1632,172 @@
       });
     }
 
+    // Live Headless PoB2 Engine Bridge (Rank #8)
+    function refreshEngineStatusUi() {
+      if (!globalThis.PoB2LiveEngine) return;
+      const cfg = PoB2LiveEngine.getConfig();
+      const dot = $('engineStatusDot');
+      if (dot) dot.classList.toggle('is-connected', Boolean(cfg.endpoint));
+      const desc = $('liveEngineStatusDesc');
+      if (desc) {
+        desc.innerHTML = cfg.endpoint
+          ? `Connected endpoint: <code>${escapeHtml(cfg.endpoint)}</code>. Click <strong>Run Live LuaJIT Calc</strong> to fetch true per-skill <code>--groups</code> DPS and What-If gains.`
+          : 'Static client-side mode active (zero backend required). Connect an optional self-hosted LuaJIT worker in Live Engine Settings for true per-skill <code>--groups</code> TotalDPS vs. CombinedDPS and real affix What-If simulations.';
+      }
+    }
+
+    function openEngineModal() {
+      if (!globalThis.PoB2LiveEngine || !$('engineSettingsModal')) return;
+      const cfg = PoB2LiveEngine.getConfig();
+      $('engineEndpointInput').value = cfg.endpoint;
+      $('engineTokenInput').value = cfg.token;
+      $('engineTestResult').textContent = '';
+      $('engineSettingsModal').hidden = false;
+    }
+
+    function closeEngineModal() {
+      if ($('engineSettingsModal')) $('engineSettingsModal').hidden = true;
+    }
+
+    if ($('btnOpenEngineSettings')) $('btnOpenEngineSettings').addEventListener('click', openEngineModal);
+    if ($('btnConfigureLiveFromTab')) $('btnConfigureLiveFromTab').addEventListener('click', openEngineModal);
+    if ($('btnCloseEngineModal')) $('btnCloseEngineModal').addEventListener('click', closeEngineModal);
+    if ($('engineSettingsModal')) {
+      $('engineSettingsModal').addEventListener('click', (e) => {
+        if (e.target === $('engineSettingsModal')) closeEngineModal();
+      });
+    }
+
+    if ($('btnSaveEngineSettings')) {
+      $('btnSaveEngineSettings').addEventListener('click', () => {
+        PoB2LiveEngine.saveConfig($('engineEndpointInput').value, $('engineTokenInput').value);
+        refreshEngineStatusUi();
+        $('engineTestResult').style.color = '#8ee0b2';
+        $('engineTestResult').textContent = 'Settings saved in this browser.';
+      });
+    }
+
+    if ($('btnClearEngineSettings')) {
+      $('btnClearEngineSettings').addEventListener('click', () => {
+        PoB2LiveEngine.saveConfig('', '');
+        $('engineEndpointInput').value = '';
+        $('engineTokenInput').value = '';
+        refreshEngineStatusUi();
+        $('engineTestResult').style.color = '#9c9689';
+        $('engineTestResult').textContent = 'Reset to 100% static client-side mode.';
+      });
+    }
+
+    if ($('btnTestEngineConn')) {
+      $('btnTestEngineConn').addEventListener('click', async () => {
+        const resEl = $('engineTestResult');
+        resEl.style.color = '#9c9689';
+        resEl.textContent = 'Testing /health...';
+        const res = await PoB2LiveEngine.testConnection($('engineEndpointInput').value, $('engineTokenInput').value);
+        if (res.ok) {
+          resEl.style.color = '#8ee0b2';
+          resEl.textContent = `Connected: ${res.data?.engine || 'PoB2 Worker'} (status: ${res.data?.status || 'ok'})`;
+        } else {
+          resEl.style.color = '#f4a4a1';
+          resEl.textContent = res.error;
+        }
+      });
+    }
+
+    if ($('btnRunLiveCalc')) {
+      $('btnRunLiveCalc').addEventListener('click', async () => {
+        const errEl = $('liveEngineError');
+        const resWrap = $('liveEngineResults');
+        errEl.hidden = true;
+        errEl.textContent = '';
+
+        if (!currentBuild?.raw_xml) {
+          errEl.hidden = false;
+          errEl.textContent = 'Decode a build first before running Live LuaJIT Calc.';
+          return;
+        }
+        if (!PoB2LiveEngine.isConfigured()) {
+          openEngineModal();
+          return;
+        }
+
+        const btn = $('btnRunLiveCalc');
+        const origLabel = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = 'Calculating...';
+
+        try {
+          const whatIfMods = ($('whatIfInput')?.value || '')
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter(Boolean);
+          const data = await PoB2LiveEngine.runLiveCalculation(currentBuild.raw_xml, {
+            mode: currentMode,
+            whatIfMods,
+          });
+
+          const { fmtCompact, fmtNum } = PoB2Optimizer;
+          resWrap.hidden = false;
+
+          // Render --groups table
+          const groups = data.groups || [];
+          $('liveGroupsTable').querySelector('tbody').innerHTML = groups.length
+            ? groups
+                .map(
+                  (g) => `
+                <tr>
+                  <td class="num">${g.group}</td>
+                  <td><strong>${escapeHtml(g.skill)}</strong></td>
+                  <td><span class="tag-chip ${g.show_average ? 'tag-mode' : 'tag-safe'}">${g.show_average ? 'Per-Use (showAverage)' : 'Sustained'}</span></td>
+                  <td class="num">${fmtCompact(g.total_dps)}</td>
+                  <td class="num">${fmtCompact(g.combined_dps)}</td>
+                  <td class="num">${fmtNum(g.average_damage, 0)}</td>
+                  <td class="num">${fmtNum(g.speed, 2)}/s</td>
+                </tr>`
+                )
+                .join('')
+            : '<tr><td colspan="7">No active skill groups returned by worker.</td></tr>';
+
+          // Render live-vs-XML defence deltas
+          const deltas = PoB2LiveEngine.computeLiveVsXmlDeltas(currentBuild.stats, data.defences_live || {});
+          $('liveDefenceDeltas').innerHTML = deltas
+            .map((d) => {
+              const sign = d.delta > 0 ? '+' : '';
+              const color = d.delta > 0 ? '#8ee0b2' : d.delta < 0 ? '#f4a4a1' : '#9c9689';
+              return `
+              <div class="metric-box">
+                <div class="k">${escapeHtml(d.label)}</div>
+                <div class="v">${fmtCompact(d.liveVal)}</div>
+                <div class="s" style="color:${color}">vs XML: ${sign}${d.pct.toFixed(1)}%</div>
+              </div>`;
+            })
+            .join('');
+
+          // Render What-If results
+          const whatIfs = data.what_if_results || [];
+          $('liveWhatIfList').innerHTML = whatIfs.length
+            ? whatIfs
+                .map(
+                  (w) => `
+                <div class="diag-item sev-${w.dps_delta_pct >= 0 ? 'ok' : 'warning'}">
+                  <div class="diag-title">${escapeHtml(w.label)}</div>
+                  <div class="diag-detail">DPS: ${w.dps_delta_pct >= 0 ? '+' : ''}${Number(w.dps_delta_pct).toFixed(2)}% (${fmtCompact(w.new_dps)}) · EHP: ${w.ehp_delta_pct >= 0 ? '+' : ''}${Number(w.ehp_delta_pct).toFixed(2)}% (${fmtCompact(w.new_ehp)})</div>
+                </div>`
+                )
+                .join('')
+            : '<div class="diag-item sev-info"><div class="diag-detail" style="margin-top:0">Add custom modifier lines above and re-run to test exact LuaJIT What-If gains.</div></div>';
+        } catch (err) {
+          errEl.hidden = false;
+          errEl.textContent = err.message || String(err);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = origLabel;
+        }
+      });
+    }
+
+    refreshEngineStatusUi();
+
     window.addEventListener('hashchange', handleHashNavigation);
   }
 
