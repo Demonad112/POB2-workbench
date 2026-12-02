@@ -83,6 +83,11 @@ class WorkerHandler(BaseHTTPRequestHandler):
         self._send_cors_headers()
         self.end_headers()
 
+    def do_HEAD(self):
+        self.send_response(200)
+        self._send_cors_headers()
+        self.end_headers()
+
     def do_GET(self):
         if self.path.rstrip("/") == "/health":
             self._send_json(200, {

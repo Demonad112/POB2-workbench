@@ -3,6 +3,28 @@
 -- Reads POB2_XML_PATH and optional POB2_WHAT_IF_PATH, runs HeadlessWrapper.lua,
 -- and prints JSON after __POB2_JSON_START__ marker.
 
+-- Include PathOfBuilding-PoE2's runtime/lua directory (xml.lua, base64.lua, sha1, etc.)
+package.path = "./?.lua;./?/init.lua;../runtime/lua/?.lua;../runtime/lua/?/init.lua;" .. package.path
+
+-- Fallback pure-Lua shim if native lua-utf8 C module is not installed
+if not pcall(require, "lua-utf8") then
+  package.preload["lua-utf8"] = function()
+    return {
+      reverse = string.reverse,
+      gsub = string.gsub,
+      find = string.find,
+      sub = string.sub,
+      len = string.len,
+      lower = string.lower,
+      upper = string.upper,
+      byte = string.byte,
+      char = string.char,
+      match = string.match,
+      gmatch = string.gmatch,
+    }
+  end
+end
+
 local xmlPath = os.getenv("POB2_XML_PATH")
 local whatIfPath = os.getenv("POB2_WHAT_IF_PATH")
 
