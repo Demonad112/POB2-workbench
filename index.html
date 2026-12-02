@@ -15,6 +15,8 @@
   <script defer src="js/pob2-optimizer.js"></script>
   <script defer src="js/pob2-diff.js"></script>
   <script defer src="js/pob2-boss-matrix.js"></script>
+  <script defer src="js/pob2-timeline.js"></script>
+  <script defer src="js/pob2-card-export.js"></script>
   <script defer src="js/sample-build.js"></script>
   <script defer src="js/app.js"></script>
 </head>
@@ -40,6 +42,7 @@
           <button type="button" class="mode-btn" data-mode="bossing">Bossing</button>
         </div>
         <button type="button" class="btn btn-secondary" id="btnShareLinkTop">Copy Link</button>
+        <button type="button" class="btn btn-secondary" id="btnCardPngTop">PNG Card</button>
         <button type="button" class="btn btn-secondary" id="btnDownloadMd">Export MD</button>
         <button type="button" class="btn btn-ghost" id="btnNewBuild">Load Another</button>
       </div>
@@ -152,6 +155,7 @@
         <button type="button" role="tab" class="tab-btn" data-tab="skills" aria-selected="false">Skills &amp; Optimizer</button>
         <button type="button" role="tab" class="tab-btn" data-tab="gear" aria-selected="false">Gear Workbench</button>
         <button type="button" role="tab" class="tab-btn" data-tab="tree" aria-selected="false">Tree, Config &amp; Notes</button>
+        <button type="button" role="tab" class="tab-btn" data-tab="timeline" aria-selected="false">Progression Timeline</button>
         <button type="button" role="tab" class="tab-btn" data-tab="export" aria-selected="false">Export &amp; Share</button>
       </nav>
 
@@ -352,6 +356,87 @@
         </div>
       </div>
 
+      <!-- TAB 4B: MULTI-SNAPSHOT PROGRESSION TIMELINE (RANK #6) -->
+      <div class="tab-panel" id="tab-timeline" role="tabpanel" hidden>
+        <div class="forge-panel timeline-header-bar">
+          <div>
+            <h2>Character Progression Timeline (2–6 Snapshots)</h2>
+            <p class="panel-desc">Track your build across milestones (Act 6 &rarr; Early Maps &rarr; T15 Farm &rarr; Pinnacle Bossing) to visualize DPS, Total EHP, Life + ES, and Chaos Resistance jumps.</p>
+          </div>
+          <div class="timeline-header-actions">
+            <button type="button" class="btn btn-primary" id="btnLoadSampleTimeline">Load 4-Stage Sample</button>
+            <button type="button" class="btn btn-secondary" id="btnAddCurrentSnapshot">+ Add Active Build</button>
+            <button type="button" class="btn btn-ghost" id="btnClearTimeline">Clear</button>
+          </div>
+        </div>
+
+        <div class="forge-panel timeline-add-panel">
+          <div class="panel-head">
+            <h3>Add Snapshot (<span id="timelineCountLabel">0 / 6</span>)</h3>
+            <span class="panel-note">Upload a .txt/.xml, paste a share code, or pick from Recent Builds</span>
+          </div>
+          <div class="timeline-add-grid">
+            <input type="text" id="timelineLabelInput" class="code-input-line" placeholder="Milestone label (e.g. Early Maps, T15 Farm, Uber Ready)" />
+            <input type="text" id="timelineCodeInput" class="code-input-line" placeholder="Paste PoB2 share code / XML (or upload file ->)" />
+            <div class="timeline-add-btns">
+              <input type="file" id="timelineFileInput" accept=".txt,.xml,.pob,text/plain,application/xml" hidden />
+              <button type="button" class="btn btn-secondary btn-sm" id="btnTimelineUpload">Upload File</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btnTimelineAdd">Add Snapshot</button>
+            </div>
+          </div>
+          <div id="timelineError" class="error-banner" role="alert" hidden></div>
+          <div id="timelineChips" class="timeline-chips"></div>
+        </div>
+
+        <div id="timelineChartsWrap" hidden>
+          <div class="two-col">
+            <div class="forge-panel">
+              <div class="panel-head">
+                <h2>Full DPS &amp; Total EHP Curve</h2>
+                <span class="panel-note">Brass = Full DPS &nbsp;|&nbsp; Emerald = Total EHP</span>
+              </div>
+              <div class="timeline-chart-wrap">
+                <canvas id="timelineDpsEhpChart" aria-label="DPS and EHP progression chart"></canvas>
+              </div>
+            </div>
+
+            <div class="forge-panel">
+              <div class="panel-head">
+                <h2>Life + ES Pool &amp; Chaos Res Curve</h2>
+                <span class="panel-note">Steel = Life + ES &nbsp;|&nbsp; Violet = Chaos Res %</span>
+              </div>
+              <div class="timeline-chart-wrap">
+                <canvas id="timelinePoolChaosChart" aria-label="Pool and Chaos Resistance progression chart"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <div class="forge-panel">
+            <div class="panel-head">
+              <h2>Milestone Breakdown &amp; Biggest Jumps</h2>
+              <span class="panel-note">Highlighted emerald cells mark the largest single-step upgrade</span>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table" id="timelineTable">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Milestone Label</th>
+                    <th class="num">Level</th>
+                    <th class="num">Full DPS</th>
+                    <th class="num">Total EHP</th>
+                    <th class="num">Life + ES</th>
+                    <th class="num">Chaos Res</th>
+                    <th class="num">Phys Max Hit</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- TAB 5: EXPORT & SHARE -->
       <div class="tab-panel" id="tab-export" role="tabpanel" hidden>
         <div class="two-col">
@@ -378,6 +463,19 @@
               <button type="button" class="btn btn-primary" id="btnCopyShareLink">Copy Shareable Link</button>
               <span id="shareLinkStatus" class="copy-status" role="status"></span>
             </div>
+          </div>
+        </div>
+
+        <div class="forge-panel card-export-panel">
+          <div class="panel-head">
+            <h2>Discord / Reddit Build Card (1200&times;675 PNG)</h2>
+            <div class="export-actions" style="margin-top:0">
+              <button type="button" class="btn btn-primary" id="btnDownloadCardPng">Download PNG Card</button>
+            </div>
+          </div>
+          <p class="panel-desc" style="margin-bottom:0.85rem">High-contrast obsidian-and-brass summary card rendered locally on HTML5 Canvas — ready to drop into Discord, Reddit, or build guides.</p>
+          <div class="card-preview-frame">
+            <canvas id="buildCardPreview" width="1200" height="675" aria-label="Build Summary Card Preview"></canvas>
           </div>
         </div>
 

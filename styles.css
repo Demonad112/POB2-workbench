@@ -1896,3 +1896,121 @@ code {
     text-align: left;
   }
 }
+
+
+/* === PROGRESSION TIMELINE (#6) & BUILD CARD EXPORTER (#7) === */
+.timeline-header-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.25rem;
+}
+
+.timeline-header-actions {
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.timeline-add-panel {
+  margin-bottom: 1.25rem;
+}
+
+.timeline-add-grid {
+  display: grid;
+  grid-template-columns: minmax(180px, 0.9fr) minmax(220px, 1.3fr) auto;
+  gap: 0.65rem;
+  align-items: center;
+}
+
+.timeline-add-btns {
+  display: flex;
+  gap: 0.45rem;
+}
+
+.timeline-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.9rem;
+}
+
+.timeline-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-brass);
+  border-radius: 4px;
+  padding: 0.3rem 0.55rem;
+  font-size: 0.8rem;
+}
+
+.timeline-chip input {
+  background: transparent;
+  border: none;
+  border-bottom: 1px dashed var(--border-hairline);
+  color: var(--ink-vellum);
+  font-family: var(--font-body);
+  font-size: 0.8rem;
+  width: 135px;
+}
+
+.timeline-chip input:focus {
+  outline: none;
+  border-bottom-color: var(--accent-gold);
+}
+
+.timeline-chip-remove {
+  appearance: none;
+  background: transparent;
+  border: none;
+  color: var(--ink-muted);
+  cursor: pointer;
+  font-size: 0.95rem;
+  line-height: 1;
+  padding: 0 0.15rem;
+}
+
+.timeline-chip-remove:hover {
+  color: var(--signal-ember);
+}
+
+.timeline-chart-wrap {
+  position: relative;
+  height: 255px;
+  width: 100%;
+}
+
+.cell-biggest-jump {
+  color: #8ee0b2;
+  font-weight: 700;
+  background: rgba(82, 183, 136, 0.1);
+}
+
+.card-export-panel {
+  margin-bottom: 1.25rem;
+}
+
+.card-preview-frame {
+  width: 100%;
+  background: #0a0c0f;
+  border: 1px solid var(--border-brass);
+  border-radius: 4px;
+  padding: 0.5rem;
+}
+
+.card-preview-frame canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 2px;
+}
+
+@media (max-width: 820px) {
+  .timeline-add-grid {
+    grid-template-columns: 1fr;
+  }
+}

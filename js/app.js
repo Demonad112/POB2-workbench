@@ -20,6 +20,9 @@
   let currentBossPreset = 'pinnacle';
   let customBossThresholds = null;
   let bossStressUnbuffed = false;
+  let timelineSnapshots = [];
+  let timelineDpsEhpChart = null;
+  let timelinePoolChaosChart = null;
 
   const $ = (id) => document.getElementById(id);
 
@@ -209,6 +212,7 @@
     renderGearWorkbench();
     renderTreeConfigNotes();
     renderExportPanel();
+    renderTimeline();
   }
 
   function renderWarnings() {
@@ -856,6 +860,189 @@
       warnEl.hidden = true;
       warnEl.textContent = '';
     }
+    if ($('buildCardPreview') && globalThis.PoB2CardExporter && currentBuild) {
+      PoB2CardExporter.renderBuildCardToCanvas($('buildCardPreview'), currentBuild, currentMode);
+    }
+  }
+
+  /* === PROGRESSION TIMELINE (RANK #6) === */
+  function showTimelineError(msg) {
+    const el = $('timelineError');
+    if (!el) return;
+    el.hidden = !msg;
+    el.textContent = msg || '';
+  }
+
+  function renderTimeline() {
+    if (!globalThis.PoB2Timeline || !$('timelineChips')) return;
+    $('timelineCountLabel').textContent = `${timelineSnapshots.length} / ${PoB2Timeline.MAX_SNAPSHOTS}`;
+
+    $('timelineChips').innerHTML = timelineSnapshots
+      .map(
+        (snap, idx) => `
+      <div class="timeline-chip">
+        <span class="tag-chip tag-mode" style="padding:0.05rem 0.35rem">#${idx + 1}</span>
+        <input type="text" data-snap-label-idx="${idx}" value="${escapeHtml(snap.label)}" aria-label="Milestone ${idx + 1} label" />
+        <button type="button" class="timeline-chip-remove" data-snap-rem-idx="${idx}" title="Remove snapshot">&times;</button>
+      </div>`
+      )
+      .join('');
+
+    $('timelineChips').querySelectorAll('input[data-snap-label-idx]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const idx = parseInt(inp.dataset.snapLabelIdx, 10);
+        if (timelineSnapshots[idx]) {
+          timelineSnapshots[idx].label = inp.value.trim() || `Stage ${idx + 1}`;
+          if (timelineSnapshots[idx].metrics) {
+            timelineSnapshots[idx].metrics.label = timelineSnapshots[idx].label;
+          }
+          renderTimeline();
+        }
+      });
+    });
+
+    $('timelineChips').querySelectorAll('button[data-snap-rem-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = parseInt(btn.dataset.snapRemIdx, 10);
+        timelineSnapshots.splice(idx, 1);
+        renderTimeline();
+      });
+    });
+
+    const wrap = $('timelineChartsWrap');
+    if (timelineSnapshots.length < 2) {
+      wrap.hidden = true;
+      return;
+    }
+    wrap.hidden = false;
+
+    const analysis = PoB2Timeline.analyzeTimeline(timelineSnapshots);
+    const { fmtCompact, fmtNum } = PoB2Optimizer;
+
+    if (typeof Chart !== 'undefined') {
+      const ctx1 = $('timelineDpsEhpChart');
+      if (ctx1) {
+        if (timelineDpsEhpChart) timelineDpsEhpChart.destroy();
+        timelineDpsEhpChart = new Chart(ctx1, {
+          type: 'line',
+          data: {
+            labels: analysis.labels,
+            datasets: [
+              {
+                label: 'Full DPS',
+                data: analysis.series.dps,
+                borderColor: '#C89B53',
+                backgroundColor: 'rgba(200, 155, 83, 0.14)',
+                yAxisID: 'yDps',
+                tension: 0.25,
+                fill: true,
+              },
+              {
+                label: 'Total EHP',
+                data: analysis.series.ehp,
+                borderColor: '#52B788',
+                backgroundColor: 'rgba(82, 183, 136, 0.1)',
+                yAxisID: 'yEhp',
+                tension: 0.25,
+              },
+            ],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { labels: { color: '#ebe5d8', boxWidth: 12 } } },
+            scales: {
+              x: { ticks: { color: '#9c9689' }, grid: { color: 'rgba(255,255,255,0.05)' } },
+              yDps: {
+                type: 'linear',
+                position: 'left',
+                ticks: { color: '#C89B53', callback: (v) => fmtCompact(v) },
+                grid: { color: 'rgba(255,255,255,0.06)' },
+              },
+              yEhp: {
+                type: 'linear',
+                position: 'right',
+                ticks: { color: '#52B788', callback: (v) => fmtCompact(v) },
+                grid: { drawOnChartArea: false },
+              },
+            },
+          },
+        });
+      }
+
+      const ctx2 = $('timelinePoolChaosChart');
+      if (ctx2) {
+        if (timelinePoolChaosChart) timelinePoolChaosChart.destroy();
+        timelinePoolChaosChart = new Chart(ctx2, {
+          type: 'line',
+          data: {
+            labels: analysis.labels,
+            datasets: [
+              {
+                label: 'Life + ES',
+                data: analysis.series.pool,
+                borderColor: '#5AA3CF',
+                backgroundColor: 'rgba(90, 163, 207, 0.14)',
+                yAxisID: 'yPool',
+                tension: 0.25,
+                fill: true,
+              },
+              {
+                label: 'Chaos Res %',
+                data: analysis.series.chaosRes,
+                borderColor: '#B46AB8',
+                yAxisID: 'yChaos',
+                tension: 0.25,
+              },
+            ],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { labels: { color: '#ebe5d8', boxWidth: 12 } } },
+            scales: {
+              x: { ticks: { color: '#9c9689' }, grid: { color: 'rgba(255,255,255,0.05)' } },
+              yPool: {
+                type: 'linear',
+                position: 'left',
+                ticks: { color: '#5AA3CF', callback: (v) => fmtNum(v, 0) },
+                grid: { color: 'rgba(255,255,255,0.06)' },
+              },
+              yChaos: {
+                type: 'linear',
+                position: 'right',
+                suggestedMin: -60,
+                suggestedMax: 75,
+                ticks: { color: '#B46AB8', callback: (v) => `${v}%` },
+                grid: { drawOnChartArea: false },
+              },
+            },
+          },
+        });
+      }
+    }
+
+    const fmtDelta = (d, fmtFn) => {
+      if (!d) return '';
+      const sign = d > 0 ? '+' : '';
+      return ` <span style="font-size:0.75rem;color:${d > 0 ? '#8ee0b2' : '#f4a4a1'}">(${sign}${fmtFn(d)})</span>`;
+    };
+
+    $('timelineTable').querySelector('tbody').innerHTML = analysis.rows
+      .map(
+        (r) => `
+      <tr>
+        <td class="num">${r.index + 1}</td>
+        <td><strong>${escapeHtml(r.label)}</strong></td>
+        <td class="num">${r.level || '-'}</td>
+        <td class="num ${analysis.biggest.dpsIdx === r.index ? 'cell-biggest-jump' : ''}">${fmtCompact(r.dps)}${fmtDelta(r.dpsDelta, fmtCompact)}</td>
+        <td class="num ${analysis.biggest.ehpIdx === r.index ? 'cell-biggest-jump' : ''}">${fmtCompact(r.ehp)}${fmtDelta(r.ehpDelta, fmtCompact)}</td>
+        <td class="num ${analysis.biggest.poolIdx === r.index ? 'cell-biggest-jump' : ''}">${fmtNum(r.pool, 0)}${fmtDelta(r.poolDelta, (v) => fmtNum(v, 0))}</td>
+        <td class="num ${analysis.biggest.chaosIdx === r.index ? 'cell-biggest-jump' : ''}">${fmtNum(r.chaosRes, 0)}%${fmtDelta(r.chaosDelta, (v) => `${Math.round(v)}%`)}</td>
+        <td class="num">${fmtCompact(r.physMax)}</td>
+      </tr>`
+      )
+      .join('');
   }
 
   /* === SIDE-BY-SIDE COMPARE (VS) ENGINE === */
@@ -1363,6 +1550,87 @@
     $('btnCopyCode').addEventListener('click', () => {
       copyTextToClipboard($('exportCodeBox').value, $('copyStatus'), false);
     });
+
+    // Build Card PNG download (topbar & Export tab)
+    const triggerCardDownload = () => {
+      if (!currentBuild || !globalThis.PoB2CardExporter) return;
+      PoB2CardExporter.downloadBuildCardPng(currentBuild, currentMode);
+    };
+    if ($('btnCardPngTop')) $('btnCardPngTop').addEventListener('click', triggerCardDownload);
+    if ($('btnDownloadCardPng')) $('btnDownloadCardPng').addEventListener('click', triggerCardDownload);
+
+    // Progression Timeline controls
+    if ($('btnLoadSampleTimeline')) {
+      $('btnLoadSampleTimeline').addEventListener('click', () => {
+        showTimelineError('');
+        timelineSnapshots = PoB2Timeline.getSampleProgressionSnapshots();
+        renderTimeline();
+      });
+    }
+    if ($('btnAddCurrentSnapshot')) {
+      $('btnAddCurrentSnapshot').addEventListener('click', () => {
+        showTimelineError('');
+        if (!currentBuild) return;
+        if (timelineSnapshots.length >= PoB2Timeline.MAX_SNAPSHOTS) {
+          showTimelineError(`Maximum ${PoB2Timeline.MAX_SNAPSHOTS} snapshots reached. Remove one first.`);
+          return;
+        }
+        const customLabel = ($('timelineLabelInput')?.value || '').trim();
+        const metrics = PoB2Timeline.extractSnapshotMetrics(currentBuild, customLabel || undefined);
+        timelineSnapshots.push({ id: `snap_${Date.now()}`, label: metrics.label, metrics, build: currentBuild });
+        if ($('timelineLabelInput')) $('timelineLabelInput').value = '';
+        renderTimeline();
+      });
+    }
+    if ($('btnClearTimeline')) {
+      $('btnClearTimeline').addEventListener('click', () => {
+        showTimelineError('');
+        timelineSnapshots = [];
+        renderTimeline();
+      });
+    }
+    if ($('btnTimelineUpload') && $('timelineFileInput')) {
+      $('btnTimelineUpload').addEventListener('click', () => $('timelineFileInput').click());
+      $('timelineFileInput').addEventListener('change', (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          $('timelineCodeInput').value = String(reader.result || '');
+          if (!$('timelineLabelInput').value.trim()) {
+            $('timelineLabelInput').value = file.name.replace(/\.[^.]+$/, '');
+          }
+        };
+        reader.readAsText(file);
+        e.target.value = '';
+      });
+    }
+    if ($('btnTimelineAdd')) {
+      $('btnTimelineAdd').addEventListener('click', async () => {
+        showTimelineError('');
+        if (timelineSnapshots.length >= PoB2Timeline.MAX_SNAPSHOTS) {
+          showTimelineError(`Maximum ${PoB2Timeline.MAX_SNAPSHOTS} snapshots reached. Remove one first.`);
+          return;
+        }
+        const raw = ($('timelineCodeInput')?.value || '').trim();
+        if (!raw) {
+          showTimelineError('Paste a PoB2 share code / XML or upload a file first.');
+          return;
+        }
+        try {
+          const resolved = await PoB2Decoder.resolvePobInput(raw);
+          const parsed = PoB2Decoder.decodeAndParse(resolved);
+          const lbl = ($('timelineLabelInput')?.value || '').trim();
+          const metrics = PoB2Timeline.extractSnapshotMetrics(parsed, lbl || undefined);
+          timelineSnapshots.push({ id: `snap_${Date.now()}`, label: metrics.label, metrics, build: parsed });
+          $('timelineCodeInput').value = '';
+          $('timelineLabelInput').value = '';
+          renderTimeline();
+        } catch (err) {
+          showTimelineError(err.message || String(err));
+        }
+      });
+    }
 
     window.addEventListener('hashchange', handleHashNavigation);
   }
