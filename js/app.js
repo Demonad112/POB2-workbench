@@ -1,7 +1,7 @@
 /**
- * PoB2 Workbench Interactive Application Controller
- * Handles drag-and-drop / file upload / paste decoding, recent build history,
- * Mapping vs. Bossing live mode switching, Chart.js rendering, and Markdown/XML/JSON exports.
+ * PoB2 Build Studio Application Controller
+ * Handles Single Build Codex, Side-by-Side Build Diff (Compare VS), URL Hash Sharing (#build= / #compare=),
+ * pobb.in link resolution, drag-and-drop / file upload, Mapping vs. Bossing optimizer, and exports.
  */
 
 (function () {
@@ -9,10 +9,14 @@
 
   const RECENT_KEY = 'pob2_workbench_recent_v1';
   let currentBuild = null;
+  let compareBuildA = null;
+  let compareBuildB = null;
   let currentMode = 'mapping';
+  let currentStudioView = 'single'; // 'single' | 'compare'
   let includeLineage = false;
   let activeGearFilter = 'All';
   let maxHitChart = null;
+  let compareRadarChart = null;
 
   const $ = (id) => document.getElementById(id);
 
@@ -27,6 +31,7 @@
 
   function showError(msg) {
     const el = $('uploadError');
+    if (!el) return;
     if (!msg) {
       el.hidden = true;
       el.textContent = '';
@@ -36,11 +41,31 @@
     }
   }
 
+  function showCompareError(msg) {
+    const el = $('compareError');
+    if (!el) return;
+    if (!msg) {
+      el.hidden = true;
+      el.textContent = '';
+    } else {
+      el.hidden = false;
+      el.textContent = msg;
+    }
+  }
+
+  function getRecentBuilds() {
+    try {
+      return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+    } catch (_) {
+      return [];
+    }
+  }
+
   function saveRecentBuild(data, rawInput) {
     try {
       const ch = data.character || {};
       const label = `Lv ${ch.level || '?'} ${ch.ascendancy || ch.class || 'Build'}`;
-      const existing = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+      const existing = getRecentBuilds();
       const code = data.normalized_code || rawInput;
       if (!code || code.length > 90000) return;
       const filtered = existing.filter((x) => x.code !== code);
@@ -51,8 +76,9 @@
         savedAt: new Date().toLocaleDateString(),
         code,
       });
-      localStorage.setItem(RECENT_KEY, JSON.stringify(filtered.slice(0, 5)));
+      localStorage.setItem(RECENT_KEY, JSON.stringify(filtered.slice(0, 6)));
       renderRecentBuilds();
+      populateCompareRecentSelects();
     } catch (_) {
       // Ignore storage quota errors
     }
@@ -61,12 +87,7 @@
   function renderRecentBuilds() {
     const box = $('recentBuildsBox');
     const list = $('recentBuildsList');
-    let items = [];
-    try {
-      items = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
-    } catch (_) {
-      items = [];
-    }
+    const items = getRecentBuilds();
     if (!items.length) {
       box.hidden = true;
       return;
@@ -90,13 +111,33 @@
     });
   }
 
-  function loadBuildFromText(rawText) {
+  function populateCompareRecentSelects() {
+    const items = getRecentBuilds();
+    ['recentSelectA', 'recentSelectB'].forEach((selId) => {
+      const sel = $(selId);
+      if (!sel) return;
+      sel.innerHTML =
+        '<option value="">Recent builds...</option>' +
+        items
+          .map(
+            (it, idx) =>
+              `<option value="${idx}">${escapeHtml(it.label)} (${escapeHtml(it.dps)} DPS)</option>`
+          )
+          .join('');
+    });
+    if ($('btnUseCurrentA')) $('btnUseCurrentA').hidden = !currentBuild;
+    if ($('btnUseCurrentB')) $('btnUseCurrentB').hidden = !currentBuild;
+  }
+
+  async function loadBuildFromText(rawText) {
     showError('');
     try {
-      const data = PoB2Decoder.decodeAndParse(rawText);
+      const resolved = await PoB2Decoder.resolvePobInput(rawText);
+      const data = PoB2Decoder.decodeAndParse(resolved);
       currentBuild = data;
       activeGearFilter = 'All';
-      saveRecentBuild(data, rawText);
+      saveRecentBuild(data, resolved);
+      switchStudioView('single');
       showCodexView();
       renderAll();
     } catch (err) {
@@ -104,9 +145,30 @@
     }
   }
 
+  function switchStudioView(view) {
+    currentStudioView = view;
+    const isCompare = view === 'compare';
+    $('navModeSingle').classList.toggle('is-active', !isCompare);
+    $('navModeCompare').classList.toggle('is-active', isCompare);
+
+    $('compareView').hidden = !isCompare;
+    if (isCompare) {
+      $('uploadView').hidden = true;
+      $('codexView').hidden = true;
+      $('codexHeaderControls').hidden = true;
+      $('landingHeaderControls').hidden = true;
+      populateCompareRecentSelects();
+    } else if (currentBuild) {
+      showCodexView();
+    } else {
+      showUploadView();
+    }
+  }
+
   function showUploadView() {
     $('uploadView').hidden = false;
     $('codexView').hidden = true;
+    $('compareView').hidden = true;
     $('codexHeaderControls').hidden = true;
     $('landingHeaderControls').hidden = false;
   }
@@ -114,9 +176,21 @@
   function showCodexView() {
     $('uploadView').hidden = true;
     $('codexView').hidden = false;
+    $('compareView').hidden = true;
     $('codexHeaderControls').hidden = false;
     $('landingHeaderControls').hidden = true;
     window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+
+  function renderSegmentedBarHtml(ratio, color, segments = 15) {
+    const filled = Math.max(0, Math.min(segments, Math.round(ratio * segments)));
+    let html = '<div class="seg-track">';
+    for (let i = 0; i < segments; i++) {
+      const style = i < filled ? ` style="background:${color}"` : '';
+      html += `<span class="seg-cell${i < filled ? ' is-filled' : ''}"${style}></span>`;
+    }
+    html += '</div>';
+    return html;
   }
 
   function renderAll() {
@@ -149,6 +223,10 @@
     const ch = currentBuild.character || {};
     const st = currentBuild.stats || {};
     const { fmtNum, fmtCompact, fmtPctMult, toNum } = PoB2Optimizer;
+
+    if ($('charCrest') && globalThis.PoB2Diff) {
+      $('charCrest').innerHTML = PoB2Diff.getClassCrestSvg(ch.class, ch.ascendancy);
+    }
 
     let title = `Level ${ch.level || '?'} ${ch.ascendancy || ch.class || 'Unknown Character'}`;
     if (ch.ascendancy && ch.class) title += ` (${ch.class})`;
@@ -255,15 +333,15 @@
     const { toNum, fmtNum } = PoB2Optimizer;
 
     const resData = [
-      { name: 'Fire', val: toNum(st.FireResist, 0), over: toNum(st.FireResistOverCap, 0), color: '#df7438' },
-      { name: 'Cold', val: toNum(st.ColdResist, 0), over: toNum(st.ColdResistOverCap, 0), color: '#5aa3cf' },
-      { name: 'Lightning', val: toNum(st.LightningResist, 0), over: toNum(st.LightningResistOverCap, 0), color: '#e0be42' },
-      { name: 'Chaos', val: toNum(st.ChaosResist, 0), over: null, color: '#b46ab8' },
+      { name: 'Fire', val: toNum(st.FireResist, 0), over: toNum(st.FireResistOverCap, 0), color: '#DF7438' },
+      { name: 'Cold', val: toNum(st.ColdResist, 0), over: toNum(st.ColdResistOverCap, 0), color: '#5AA3CF' },
+      { name: 'Lightning', val: toNum(st.LightningResist, 0), over: toNum(st.LightningResistOverCap, 0), color: '#E0BE42' },
+      { name: 'Chaos', val: toNum(st.ChaosResist, 0), over: null, color: '#B46AB8' },
     ];
 
     $('resGauges').innerHTML = resData
       .map((r) => {
-        const pct = Math.max(0, Math.min(100, (r.val / 75) * 100));
+        const ratio = Math.max(0, Math.min(1, r.val / 75));
         const overText =
           r.over !== null
             ? `OverCap: +${fmtNum(r.over, 0)}%${r.over < 15 ? ' (tight)' : ''}`
@@ -276,9 +354,7 @@
             <span>${r.name}</span>
             <span class="res-val" style="color:${r.color}">${fmtNum(r.val, 0)}%</span>
           </div>
-          <div class="res-bar-track">
-            <div class="res-bar-fill" style="width:${pct}%;background:${r.color}"></div>
-          </div>
+          ${renderSegmentedBarHtml(ratio, r.color, 15)}
           <div class="res-overcap">${escapeHtml(overText)}</div>
         </div>`;
       })
@@ -307,7 +383,7 @@
           {
             label: 'Max Hit Taken',
             data: values,
-            backgroundColor: ['#9c9689', '#df7438', '#5aa3cf', '#e0be42', '#b46ab8'],
+            backgroundColor: ['#9c9689', '#DF7438', '#5AA3CF', '#E0BE42', '#B46AB8'],
             borderRadius: 3,
           },
         ],
@@ -648,8 +724,295 @@
   }
 
   function renderExportPanel() {
-    $('exportCodeBox').value = currentBuild.normalized_code || '';
+    const code = currentBuild.normalized_code || '';
+    $('exportCodeBox').value = code;
     $('copyStatus').textContent = '';
+
+    const shareInfo = PoB2Decoder.createShareUrl(window.location.href, code);
+    $('shareLinkBox').value = shareInfo.url;
+    $('shareLinkStatus').textContent = '';
+
+    const warnEl = $('shareLinkWarn');
+    if (shareInfo.exceedsLimit) {
+      warnEl.hidden = false;
+      warnEl.textContent = `This share link is ${shareInfo.length.toLocaleString()} characters (above ${shareInfo.limit.toLocaleString()}). Some chat apps truncate very long URLs — if it gets cut off, share the raw PoB2 code below or export Markdown.`;
+    } else {
+      warnEl.hidden = true;
+      warnEl.textContent = '';
+    }
+  }
+
+  /* === SIDE-BY-SIDE COMPARE (VS) ENGINE === */
+  async function runCompareFromInputs() {
+    showCompareError('');
+    const rawA = $('codeInputA').value.trim();
+    const rawB = $('codeInputB').value.trim();
+    if (!rawA || !rawB) {
+      showCompareError('Provide both Build A (Baseline) and Build B (Variant/Upgrade) to run a comparison.');
+      return;
+    }
+
+    try {
+      const [resA, resB] = await Promise.all([
+        PoB2Decoder.resolvePobInput(rawA),
+        PoB2Decoder.resolvePobInput(rawB),
+      ]);
+      compareBuildA = PoB2Decoder.decodeAndParse(resA);
+      compareBuildB = PoB2Decoder.decodeAndParse(resB);
+      renderCompareArena();
+    } catch (err) {
+      showCompareError(err.message || String(err));
+    }
+  }
+
+  function renderCompareArena() {
+    if (!compareBuildA || !compareBuildB) return;
+    const diff = PoB2Diff.computeBuildDiff(compareBuildA, compareBuildB);
+    const { fmtCompact, fmtNum } = PoB2Optimizer;
+
+    $('compareArena').hidden = false;
+    $('btnCopyCompareLink').hidden = false;
+
+    const renderSideBanner = (b, badgeText, badgeCls) => {
+      const ch = b.character || {};
+      const mainSkill = (b.skills || []).find((s) => s.is_main);
+      const crest = PoB2Diff.getClassCrestSvg(ch.class, ch.ascendancy);
+      const title = `Lv ${ch.level || '?'} ${ch.ascendancy || ch.class || 'Build'}`;
+      const meta = [
+        mainSkill ? mainSkill.active_skill : null,
+        b.tree?.allocated_node_count ? `${b.tree.allocated_node_count} passives` : null,
+        `${(b.items || []).length} items`,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+
+      return `
+        <div class="char-crest-frame">${crest}</div>
+        <div>
+          <span class="slot-tag ${badgeCls}" style="margin-left:0;margin-bottom:0.25rem">${badgeText}</span>
+          <div class="vs-side-title">${escapeHtml(title)}</div>
+          <div class="vs-side-meta">${escapeHtml(meta)}</div>
+        </div>`;
+    };
+
+    $('vsBannerA').innerHTML = renderSideBanner(compareBuildA, 'BUILD A · BASELINE', 'slot-tag-a');
+    $('vsBannerB').innerHTML = renderSideBanner(compareBuildB, 'BUILD B · VARIANT', 'slot-tag-b');
+
+    // Delta Bars
+    $('compareDeltaBars').innerHTML = diff.kpis
+      .map((k) => {
+        const maxVal = Math.max(k.valA, k.valB, 1);
+        const wA = Math.max(4, Math.round((k.valA / maxVal) * 100));
+        const wB = Math.max(4, Math.round((k.valB / maxVal) * 100));
+        const fmt = (v) => (k.fmt === 'int' ? fmtNum(v, 0) : fmtCompact(v));
+        const arrow = k.direction === 'up' ? '▲' : k.direction === 'down' ? '▼' : '•';
+        const sign = k.pctDelta > 0 ? '+' : '';
+        const badgeText = k.direction === 'flat' ? '0.0%' : `${arrow} ${sign}${k.pctDelta.toFixed(1)}%`;
+        const fillCls = k.direction === 'up' ? 'is-up' : k.direction === 'down' ? 'is-down' : '';
+        return `
+        <div class="delta-card">
+          <div class="delta-head">
+            <span class="delta-label">${escapeHtml(k.label)}</span>
+            <span class="delta-badge dir-${k.direction}">${escapeHtml(badgeText)}</span>
+          </div>
+          <div class="delta-bar-row">
+            <span class="delta-bar-tag">A</span>
+            <div class="delta-bar-track"><div class="delta-bar-fill-a" style="width:${wA}%"></div></div>
+            <span class="delta-bar-num">${escapeHtml(fmt(k.valA))}</span>
+          </div>
+          <div class="delta-bar-row">
+            <span class="delta-bar-tag">B</span>
+            <div class="delta-bar-track"><div class="delta-bar-fill-b ${fillCls}" style="width:${wB}%"></div></div>
+            <span class="delta-bar-num">${escapeHtml(fmt(k.valB))}</span>
+          </div>
+        </div>`;
+      })
+      .join('');
+
+    // 6-Axis Radar Chart
+    const radarCtx = $('compareRadarChart');
+    if (typeof Chart !== 'undefined' && radarCtx) {
+      if (compareRadarChart) compareRadarChart.destroy();
+      compareRadarChart = new Chart(radarCtx, {
+        type: 'radar',
+        data: {
+          labels: diff.radarA.labels,
+          datasets: [
+            {
+              label: 'Build A (Baseline)',
+              data: diff.radarA.scores,
+              borderColor: '#5AA3CF',
+              backgroundColor: 'rgba(90, 163, 207, 0.16)',
+              pointBackgroundColor: '#5AA3CF',
+              borderWidth: 2,
+            },
+            {
+              label: 'Build B (Variant)',
+              data: diff.radarB.scores,
+              borderColor: '#C89B53',
+              backgroundColor: 'rgba(200, 155, 83, 0.22)',
+              pointBackgroundColor: '#C89B53',
+              borderWidth: 2,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: {
+            r: {
+              min: 0,
+              max: 100,
+              ticks: { display: false, stepSize: 25 },
+              grid: { color: 'rgba(255,255,255,0.08)' },
+              angleLines: { color: 'rgba(255,255,255,0.08)' },
+              pointLabels: { color: '#ebe5d8', font: { size: 11 } },
+            },
+          },
+          plugins: {
+            legend: {
+              labels: { color: '#ebe5d8', boxWidth: 12, font: { size: 11 } },
+            },
+          },
+        },
+      });
+    }
+
+    $('compareRadarTable').innerHTML = diff.radarA.labels
+      .map((lbl, idx) => {
+        const a = diff.radarA.scores[idx];
+        const b = diff.radarB.scores[idx];
+        const d = b - a;
+        const dColor = d > 0 ? '#8ee0b2' : d < 0 ? '#f4a4a1' : '#9c9689';
+        const dText = d > 0 ? `+${d}` : `${d}`;
+        return `
+        <div class="radar-mini-cell">
+          <div class="k">${escapeHtml(lbl)}</div>
+          <div class="v">${a} → ${b} <span style="color:${dColor}">(${dText})</span></div>
+        </div>`;
+      })
+      .join('');
+
+    // Segmented Resistance Comparison
+    $('compareResBars').innerHTML = diff.resistances
+      .map((r) => {
+        const overA = r.overA !== null ? ` (+${r.overA})` : '';
+        const overB = r.overB !== null ? ` (+${r.overB})` : '';
+        const delta = r.b - r.a;
+        const dSpan =
+          delta !== 0
+            ? `<span style="color:${delta > 0 ? '#8ee0b2' : '#f4a4a1'}">${delta > 0 ? '+' : ''}${delta}%</span>`
+            : '<span style="color:#9c9689">0%</span>';
+        return `
+        <div class="seg-compare-row">
+          <div class="seg-compare-head">
+            <strong style="color:${r.color}">${escapeHtml(r.name)} Res</strong>
+            <span class="seg-compare-nums">A: ${r.a}%${overA} &nbsp;|&nbsp; B: ${r.b}%${overB} &nbsp;${dSpan}</span>
+          </div>
+          ${renderSegmentedBarHtml(r.a / 75, '#5AA3CF', 15)}
+          ${renderSegmentedBarHtml(r.b / 75, r.color, 15)}
+        </div>`;
+      })
+      .join('');
+
+    // Segmented Attribute Comparison
+    const maxAttr = Math.max(
+      100,
+      ...diff.attributes.flatMap((a) => [a.a, a.b])
+    );
+    $('compareAttrBars').innerHTML = diff.attributes
+      .map((a) => {
+        const d = a.b - a.a;
+        const dSpan =
+          d !== 0
+            ? `<span style="color:${d > 0 ? '#8ee0b2' : '#f4a4a1'}">${d > 0 ? '+' : ''}${d}</span>`
+            : '<span style="color:#9c9689">0</span>';
+        return `
+        <div class="seg-compare-row">
+          <div class="seg-compare-head">
+            <strong>${escapeHtml(a.name)}</strong>
+            <span class="seg-compare-nums">A: ${fmtNum(a.a, 0)} &nbsp;|&nbsp; B: ${fmtNum(a.b, 0)} &nbsp;${dSpan}</span>
+          </div>
+          ${renderSegmentedBarHtml(a.a / maxAttr, '#5AA3CF', 15)}
+          ${renderSegmentedBarHtml(a.b / maxAttr, a.color, 15)}
+        </div>`;
+      })
+      .join('');
+
+    // Skill / Support Gem Diff
+    $('compareSkillDiffCount').textContent = `${diff.skillDiffs.length} changed`;
+    $('compareSkillDiff').innerHTML = diff.skillDiffs.length
+      ? diff.skillDiffs
+          .map(
+            (s) => `
+        <div class="diff-card">
+          <div class="diff-card-head">
+            <span>${escapeHtml(s.skill)}</span>
+            <span class="tag-chip ${s.is_main ? 'tag-main' : ''}">${escapeHtml(s.status)}</span>
+          </div>
+          <div class="diff-pills">
+            ${s.removed.map((g) => `<span class="diff-pill-rem">− ${escapeHtml(g)}</span>`).join('')}
+            ${s.added.map((g) => `<span class="diff-pill-add">+ ${escapeHtml(g)}</span>`).join('')}
+          </div>
+        </div>`
+          )
+          .join('')
+      : '<p class="panel-desc">No support gem link changes detected between Build A and Build B.</p>';
+
+    // Gear Slot Diff
+    $('compareGearDiffCount').textContent = `${diff.gearDiffs.length} changed`;
+    $('compareGearDiff').innerHTML = diff.gearDiffs.length
+      ? diff.gearDiffs
+          .map(
+            (g) => `
+        <div class="diff-card">
+          <div class="diff-card-head">
+            <span>${escapeHtml(g.slot)}</span>
+            <span class="tag-chip tag-mode">${escapeHtml(g.status)}</span>
+          </div>
+          <div style="font-size:0.83rem;color:var(--ink-muted)">
+            <span>${escapeHtml(g.nameA)}</span> &rarr; <strong style="color:var(--ink-vellum)">${escapeHtml(g.nameB)}</strong>
+          </div>
+          ${
+            g.addedMods.length || g.removedMods.length
+              ? `<ul class="diff-mod-list">
+                  ${g.removedMods.slice(0, 5).map((m) => `<li class="diff-mod-rem">− ${escapeHtml(m)}</li>`).join('')}
+                  ${g.addedMods.slice(0, 5).map((m) => `<li class="diff-mod-add">+ ${escapeHtml(m)}</li>`).join('')}
+                </ul>`
+              : ''
+          }
+        </div>`
+          )
+          .join('')
+      : '<p class="panel-desc">No equipped item differences detected between Build A and Build B.</p>';
+  }
+
+  function loadSampleCompare() {
+    const codeA = PoB2SampleBuild.getShareCode();
+    const codeB = PoB2SampleBuild.getUpgradedShareCode();
+    $('codeInputA').value = codeA;
+    $('codeInputB').value = codeB;
+    switchStudioView('compare');
+    runCompareFromInputs();
+  }
+
+  async function copyTextToClipboard(text, statusEl, warnExcess) {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (_) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    if (statusEl) {
+      statusEl.textContent = warnExcess
+        ? `Copied (${text.length.toLocaleString()} chars — long URL)`
+        : 'Copied to clipboard';
+    }
   }
 
   function downloadTextFile(filename, content, mimeType) {
@@ -670,51 +1033,78 @@
     downloadTextFile('pob2_decoded_report.md', md, 'text/markdown;charset=utf-8');
   }
 
-  function handleFileObject(file) {
+  function handleFileObject(file, targetTextareaId, autoDecode) {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
       const text = String(reader.result || '');
-      $('codeInput').value = text.length > 4000 ? text.slice(0, 4000) + '\n... [full file loaded]' : text;
-      loadBuildFromText(text);
+      if (targetTextareaId && $(targetTextareaId)) {
+        $(targetTextareaId).value = text;
+      }
+      if (autoDecode) loadBuildFromText(text);
     };
     reader.onerror = () => showError('Could not read the selected file.');
     reader.readAsText(file);
   }
 
-  function bindEvents() {
-    const dropZone = $('dropZone');
-    const fileInput = $('fileInput');
+  function wireDropZone(zoneId, inputId, textareaId, autoDecode) {
+    const zone = $(zoneId);
+    const input = $(inputId);
+    if (!zone || !input) return;
 
-    dropZone.addEventListener('click', () => fileInput.click());
-    dropZone.addEventListener('keydown', (e) => {
+    zone.addEventListener('click', () => input.click());
+    zone.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        fileInput.click();
+        input.click();
       }
     });
-
-    dropZone.addEventListener('dragover', (e) => {
+    zone.addEventListener('dragover', (e) => {
       e.preventDefault();
-      dropZone.classList.add('is-dragover');
+      zone.classList.add('is-dragover');
     });
-    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('is-dragover'));
-    dropZone.addEventListener('drop', (e) => {
+    zone.addEventListener('dragleave', () => zone.classList.remove('is-dragover'));
+    zone.addEventListener('drop', (e) => {
       e.preventDefault();
-      dropZone.classList.remove('is-dragover');
+      zone.classList.remove('is-dragover');
       if (e.dataTransfer?.files?.length) {
-        handleFileObject(e.dataTransfer.files[0]);
+        handleFileObject(e.dataTransfer.files[0], textareaId, autoDecode);
       }
     });
-
-    fileInput.addEventListener('change', (e) => {
-      if (e.target.files?.length) handleFileObject(e.target.files[0]);
+    input.addEventListener('change', (e) => {
+      if (e.target.files?.length) handleFileObject(e.target.files[0], textareaId, autoDecode);
       e.target.value = '';
     });
+  }
 
-    $('btnDecode').addEventListener('click', () => {
-      loadBuildFromText($('codeInput').value);
-    });
+  async function handleHashNavigation() {
+    const payload = PoB2Decoder.parseHashPayload(window.location.hash);
+    if (!payload) return false;
+    if (payload.type === 'build') {
+      $('codeInput').value = payload.code;
+      await loadBuildFromText(payload.code);
+      return true;
+    }
+    if (payload.type === 'compare') {
+      $('codeInputA').value = payload.codeA;
+      $('codeInputB').value = payload.codeB;
+      switchStudioView('compare');
+      await runCompareFromInputs();
+      return true;
+    }
+    return false;
+  }
+
+  function bindEvents() {
+    wireDropZone('dropZone', 'fileInput', 'codeInput', true);
+    wireDropZone('dropZoneA', 'fileInputA', 'codeInputA', false);
+    wireDropZone('dropZoneB', 'fileInputB', 'codeInputB', false);
+
+    // Top studio mode nav
+    $('navModeSingle').addEventListener('click', () => switchStudioView('single'));
+    $('navModeCompare').addEventListener('click', () => switchStudioView('compare'));
+
+    $('btnDecode').addEventListener('click', () => loadBuildFromText($('codeInput').value));
 
     const loadSample = () => {
       const sampleCode = PoB2SampleBuild.getShareCode();
@@ -724,9 +1114,69 @@
     $('btnLoadSample').addEventListener('click', loadSample);
     $('btnLoadSampleTop').addEventListener('click', loadSample);
 
+    $('btnLoadSampleCompareTop').addEventListener('click', loadSampleCompare);
+    $('btnOpenCompareFromLanding').addEventListener('click', () => switchStudioView('compare'));
+    $('btnLoadSampleCompare').addEventListener('click', loadSampleCompare);
+
+    $('btnRunCompare').addEventListener('click', runCompareFromInputs);
+    $('btnSwapCompare').addEventListener('click', () => {
+      const a = $('codeInputA').value;
+      $('codeInputA').value = $('codeInputB').value;
+      $('codeInputB').value = a;
+      if ($('codeInputA').value.trim() && $('codeInputB').value.trim()) {
+        runCompareFromInputs();
+      }
+    });
+
+    ['A', 'B'].forEach((slot) => {
+      const sel = $(`recentSelect${slot}`);
+      if (sel) {
+        sel.addEventListener('change', () => {
+          const items = getRecentBuilds();
+          const idx = parseInt(sel.value, 10);
+          if (!Number.isNaN(idx) && items[idx]) {
+            $(`codeInput${slot}`).value = items[idx].code;
+          }
+        });
+      }
+      const useBtn = $(`btnUseCurrent${slot}`);
+      if (useBtn) {
+        useBtn.addEventListener('click', () => {
+          if (currentBuild?.normalized_code) {
+            $(`codeInput${slot}`).value = currentBuild.normalized_code;
+          }
+        });
+      }
+    });
+
+    $('btnCopyCompareLink').addEventListener('click', () => {
+      if (!compareBuildA?.normalized_code || !compareBuildB?.normalized_code) return;
+      const info = PoB2Decoder.createShareUrl(
+        window.location.href,
+        compareBuildA.normalized_code,
+        compareBuildB.normalized_code
+      );
+      copyTextToClipboard(info.url, $('compareLinkStatus'), info.exceedsLimit);
+    });
+
     $('btnNewBuild').addEventListener('click', () => {
       showUploadView();
     });
+
+    // Share link from topbar or Export tab
+    const copySingleShare = () => {
+      if (!currentBuild?.normalized_code) return;
+      const info = PoB2Decoder.createShareUrl(window.location.href, currentBuild.normalized_code);
+      copyTextToClipboard(info.url, $('shareLinkStatus'), info.exceedsLimit);
+      const topBtn = $('btnShareLinkTop');
+      if (topBtn) {
+        const orig = topBtn.textContent;
+        topBtn.textContent = 'Link Copied';
+        setTimeout(() => { topBtn.textContent = orig; }, 1800);
+      }
+    };
+    $('btnShareLinkTop').addEventListener('click', copySingleShare);
+    $('btnCopyShareLink').addEventListener('click', copySingleShare);
 
     // Mode toggle (Mapping vs Bossing)
     document.querySelectorAll('.mode-btn').forEach((btn) => {
@@ -740,7 +1190,6 @@
       });
     });
 
-    // Lineage toggle
     $('toggleLineage').addEventListener('change', (e) => {
       includeLineage = e.target.checked;
       if (currentBuild) renderSkillsAndOptimizer();
@@ -776,35 +1225,33 @@
       delete clean.raw_xml;
       downloadTextFile('pob2_build.json', JSON.stringify(clean, null, 2), 'application/json;charset=utf-8');
     });
-    $('btnCopyCode').addEventListener('click', async () => {
-      const code = $('exportCodeBox').value;
-      if (!code) return;
-      try {
-        await navigator.clipboard.writeText(code);
-        $('copyStatus').textContent = 'Copied to clipboard';
-      } catch (_) {
-        $('exportCodeBox').select();
-        document.execCommand('copy');
-        $('copyStatus').textContent = 'Copied to clipboard';
-      }
+    $('btnCopyCode').addEventListener('click', () => {
+      copyTextToClipboard($('exportCodeBox').value, $('copyStatus'), false);
     });
+
+    window.addEventListener('hashchange', handleHashNavigation);
   }
 
-  document.addEventListener('DOMContentLoaded', () => {
+  document.addEventListener('DOMContentLoaded', async () => {
     bindEvents();
     renderRecentBuilds();
+    populateCompareRecentSelects();
+
+    const loadedFromHash = await handleHashNavigation();
+    if (loadedFromHash) return;
+
     const params = new URLSearchParams(window.location.search);
+    if (params.get('compare') === 'sample') {
+      loadSampleCompare();
+      return;
+    }
     if (params.get('sample') === '1') {
       const code = PoB2SampleBuild.getShareCode();
-      loadBuildFromText(code);
+      await loadBuildFromText(code);
       const tab = params.get('tab');
       if (tab) {
         const btn = document.querySelector(`.tab-btn[data-tab="${tab}"]`);
         if (btn) btn.click();
-      }
-      if (params.get('mode') === 'bossing') {
-        const mb = document.querySelector('.mode-btn[data-mode="bossing"]');
-        if (mb) mb.click();
       }
     }
   });

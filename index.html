@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PoB2 Workbench — Path of Building 2 Build Codex &amp; Optimizer</title>
-  <meta name="description" content="Upload or paste Path of Building 2 (PoB2) share codes directly in your browser. Inspect full stats, damage pipelines, survivability diagnostics, Mapping vs. Bossing support swaps, and slot-by-slot gear audits." />
+  <title>PoB2 Build Studio — Path of Building 2 Codex &amp; Diff Workbench</title>
+  <meta name="description" content="Upload or paste Path of Building 2 (PoB2) share codes directly in your browser. Inspect full stats, compare builds side-by-side with radar profiles and gem/gear diffs, and share builds via URL hash." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -13,6 +13,7 @@
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <script defer src="js/pob2-decoder.js"></script>
   <script defer src="js/pob2-optimizer.js"></script>
+  <script defer src="js/pob2-diff.js"></script>
   <script defer src="js/sample-build.js"></script>
   <script defer src="js/app.js"></script>
 </head>
@@ -22,22 +23,29 @@
       <div class="brand">
         <span class="brand-sigil" aria-hidden="true">◆</span>
         <div class="brand-text">
-          <span class="brand-title">PoB2 Workbench</span>
-          <span class="brand-sub">Path of Building 2 Build Codex</span>
+          <span class="brand-title">PoB2 Build Studio</span>
+          <span class="brand-sub">Path of Building 2 Codex &amp; Diff</span>
         </div>
       </div>
+
+      <nav class="studio-nav" aria-label="Studio mode">
+        <button type="button" class="studio-nav-btn is-active" id="navModeSingle" data-studio-view="single">Build Codex</button>
+        <button type="button" class="studio-nav-btn" id="navModeCompare" data-studio-view="compare">Compare (VS)</button>
+      </nav>
 
       <div class="topbar-controls" id="codexHeaderControls" hidden>
         <div class="mode-switch" role="group" aria-label="Optimization mode">
           <button type="button" class="mode-btn is-active" data-mode="mapping">Mapping</button>
           <button type="button" class="mode-btn" data-mode="bossing">Bossing</button>
         </div>
-        <button type="button" class="btn btn-secondary" id="btnDownloadMd">Export Markdown</button>
-        <button type="button" class="btn btn-ghost" id="btnNewBuild">Load Another Build</button>
+        <button type="button" class="btn btn-secondary" id="btnShareLinkTop">Copy Link</button>
+        <button type="button" class="btn btn-secondary" id="btnDownloadMd">Export MD</button>
+        <button type="button" class="btn btn-ghost" id="btnNewBuild">Load Another</button>
       </div>
 
       <div class="topbar-controls" id="landingHeaderControls">
-        <button type="button" class="btn btn-secondary" id="btnLoadSampleTop">Try Sample Build</button>
+        <button type="button" class="btn btn-secondary" id="btnLoadSampleTop">Sample Build</button>
+        <button type="button" class="btn btn-primary" id="btnLoadSampleCompareTop">Sample A vs. B Diff</button>
       </div>
     </div>
   </header>
@@ -46,14 +54,14 @@
     <!-- UPLOAD / LANDING VIEW -->
     <section id="uploadView" class="upload-view" aria-label="Upload or paste PoB2 code">
       <div class="hero-block">
-        <h1>Decode and inspect Path of Building 2 builds in your browser</h1>
+        <h1>Inspect, audit, and compare Path of Building 2 builds in your browser</h1>
         <p class="hero-lead">
-          Drop an exported <code>.txt</code> or <code>.xml</code> file, or paste a PoB2 share code below. Everything decompresses locally in your browser — no server upload required.
+          Drop an exported <code>.txt</code> or <code>.xml</code> file, or paste a PoB2 share code, <code>pobb.in</code> URL, or Studio link below. Everything decompresses locally — no server upload required.
         </p>
       </div>
 
       <div class="upload-grid">
-        <div class="forge-panel upload-panel">
+        <div class="forge-panel forge-chamfer upload-panel">
           <div id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="Drop PoB2 file here or click to browse">
             <input type="file" id="fileInput" accept=".txt,.xml,.pob,text/plain,application/xml" hidden />
             <div class="drop-icon" aria-hidden="true">
@@ -66,15 +74,15 @@
             <p class="drop-hint">Or click to choose a file from your device</p>
           </div>
 
-          <div class="divider-or"><span>or paste share code directly</span></div>
+          <div class="divider-or"><span>or paste share code, XML, or pobb.in link</span></div>
 
-          <label for="codeInput" class="sr-only">PoB2 Share Code or XML</label>
+          <label for="codeInput" class="sr-only">PoB2 Share Code, pobb.in URL, or XML</label>
           <textarea
             id="codeInput"
             class="code-textarea"
             rows="5"
             spellcheck="false"
-            placeholder="Paste your Path of Building 2 share code (eNrt...) or raw XML here..."
+            placeholder="Paste your Path of Building 2 share code (eNrt...), raw XML, or pobb.in URL here..."
           ></textarea>
 
           <div id="uploadError" class="error-banner" role="alert" hidden></div>
@@ -82,27 +90,28 @@
           <div class="upload-actions">
             <button type="button" class="btn btn-primary" id="btnDecode">Decode &amp; Inspect Build</button>
             <button type="button" class="btn btn-secondary" id="btnLoadSample">Load Sample Invoker Monk</button>
+            <button type="button" class="btn btn-ghost" id="btnOpenCompareFromLanding">Compare Two Builds (VS)</button>
           </div>
         </div>
 
-        <aside class="forge-panel capabilities-panel">
-          <h2>What the Codex audits</h2>
+        <aside class="forge-panel forge-chamfer capabilities-panel">
+          <h2>Build Studio capabilities</h2>
           <ul class="cap-list">
             <li>
-              <strong>Full Client-Side Decode</strong>
-              <span>Decompresses standard base64url + zlib PoB2 share codes with tolerant recovery if a pasted code was truncated.</span>
+              <strong>Side-by-Side Build Diff (VS)</strong>
+              <span>Compare any two PoB2 exports with emerald/ember delta bars, 6-axis radar charts, segmented resistance gauges, and automated gem &amp; gear diffs.</span>
+            </li>
+            <li>
+              <strong>URL Hash Sharing &amp; Link Import</strong>
+              <span>Share single builds (<code>#build=</code>) or comparisons (<code>#compare=</code>) in one click, or paste <code>pobb.in</code> / raw XML directly.</span>
             </li>
             <li>
               <strong>Mapping vs. Bossing Support Engine</strong>
               <span>Separates clear links from single-target swaps and enforces sustained-vs-finisher rules — keeping Culmination and Rageforged off spammed skills.</span>
             </li>
             <li>
-              <strong>Survivability &amp; OverCap Diagnostics</strong>
-              <span>Flags uncapped elemental resists, tight OverCap (&lt;15%), low Chaos Res, attribute shortfalls, low accuracy, and free Spirit.</span>
-            </li>
-            <li>
-              <strong>Slot-by-Slot Gear Affix Audit</strong>
-              <span>Groups all weapons, armour, jewellery, flasks, charms, and jewels while spotting dead or redundant rare affixes.</span>
+              <strong>Survivability &amp; Gear Affix Audits</strong>
+              <span>Flags uncapped resists, tight OverCap (&lt;15%), low Chaos Res, attribute shortfalls, free Spirit, and dead rare affixes.</span>
             </li>
           </ul>
 
@@ -119,14 +128,17 @@
       <div id="warningContainer" class="warning-stack" hidden></div>
 
       <!-- Character Banner + Hero KPIs -->
-      <div class="forge-panel character-banner">
-        <div class="char-identity">
-          <div class="char-title-row">
-            <h1 id="charTitle">Level —</h1>
-            <span id="charVersionBadge" class="tag-chip"></span>
-            <span id="modeBadge" class="tag-chip tag-mode">Mapping Mode</span>
+      <div class="forge-panel forge-chamfer character-banner">
+        <div class="char-header-flex">
+          <div class="char-crest-frame" id="charCrest"></div>
+          <div class="char-identity">
+            <div class="char-title-row">
+              <h1 id="charTitle">Level —</h1>
+              <span id="charVersionBadge" class="tag-chip"></span>
+              <span id="modeBadge" class="tag-chip tag-mode">Mapping Mode</span>
+            </div>
+            <div class="char-meta-row" id="charMetaRow"></div>
           </div>
-          <div class="char-meta-row" id="charMetaRow"></div>
         </div>
 
         <div class="kpi-strip" id="kpiStrip"></div>
@@ -306,14 +318,149 @@
 
           <div class="forge-panel">
             <div class="panel-head">
-              <h2>Normalized PoB2 Share Code</h2>
-              <span class="panel-note">Preserves '=' Base64 padding for PoB2 import</span>
+              <h2>Shareable Studio Link</h2>
+              <span class="panel-note">Encodes build in <code>#build=</code> URL hash</span>
             </div>
-            <textarea id="exportCodeBox" class="code-textarea" rows="5" readonly></textarea>
+            <input type="text" id="shareLinkBox" class="code-input-line" readonly />
+            <div id="shareLinkWarn" class="warning-banner" style="margin-top:0.6rem" hidden></div>
             <div class="export-actions">
-              <button type="button" class="btn btn-primary" id="btnCopyCode">Copy Share Code</button>
-              <span id="copyStatus" class="copy-status" role="status"></span>
+              <button type="button" class="btn btn-primary" id="btnCopyShareLink">Copy Shareable Link</button>
+              <span id="shareLinkStatus" class="copy-status" role="status"></span>
             </div>
+          </div>
+        </div>
+
+        <div class="forge-panel">
+          <div class="panel-head">
+            <h2>Normalized PoB2 Share Code</h2>
+            <span class="panel-note">Preserves '=' Base64 padding for PoB2 import</span>
+          </div>
+          <textarea id="exportCodeBox" class="code-textarea" rows="4" readonly></textarea>
+          <div class="export-actions">
+            <button type="button" class="btn btn-secondary" id="btnCopyCode">Copy Share Code</button>
+            <span id="copyStatus" class="copy-status" role="status"></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SIDE-BY-SIDE COMPARE VIEW (RANK #1) -->
+    <section id="compareView" class="compare-view" hidden aria-label="Side-by-Side Build Diff">
+      <div class="compare-loader-header">
+        <div>
+          <h1>Side-by-Side Build Diff Studio</h1>
+          <p class="panel-desc">Load a Baseline (Build A) and an Upgraded or Alternative variant (Build B) to inspect DPS/EHP deltas, radar profiles, resistance &amp; attribute gauges, and changed support gems or gear slots.</p>
+        </div>
+        <div class="compare-header-actions">
+          <button type="button" class="btn btn-primary" id="btnLoadSampleCompare">Load Sample Baseline vs. Upgraded</button>
+          <button type="button" class="btn btn-secondary" id="btnSwapCompare">Swap A ↔ B</button>
+        </div>
+      </div>
+
+      <div class="compare-loaders">
+        <div class="forge-panel compare-slot-panel">
+          <div class="panel-head">
+            <h2>Build A <span class="slot-tag slot-tag-a">Baseline</span></h2>
+            <div class="slot-quick-picks">
+              <select id="recentSelectA" class="studio-select" aria-label="Pick recent build for Build A">
+                <option value="">Recent builds...</option>
+              </select>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnUseCurrentA" hidden>Use Active Build</button>
+            </div>
+          </div>
+          <div id="dropZoneA" class="drop-zone drop-zone-compact" tabindex="0" role="button">
+            <input type="file" id="fileInputA" accept=".txt,.xml,.pob,text/plain,application/xml" hidden />
+            <span class="drop-hint">Drop <code>.txt</code> / <code>.xml</code> or click to upload Build A</span>
+          </div>
+          <textarea id="codeInputA" class="code-textarea" rows="3" spellcheck="false" placeholder="Paste Build A share code, XML, or pobb.in link..."></textarea>
+        </div>
+
+        <div class="forge-panel compare-slot-panel">
+          <div class="panel-head">
+            <h2>Build B <span class="slot-tag slot-tag-b">Variant / Upgrade</span></h2>
+            <div class="slot-quick-picks">
+              <select id="recentSelectB" class="studio-select" aria-label="Pick recent build for Build B">
+                <option value="">Recent builds...</option>
+              </select>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnUseCurrentB" hidden>Use Active Build</button>
+            </div>
+          </div>
+          <div id="dropZoneB" class="drop-zone drop-zone-compact" tabindex="0" role="button">
+            <input type="file" id="fileInputB" accept=".txt,.xml,.pob,text/plain,application/xml" hidden />
+            <span class="drop-hint">Drop <code>.txt</code> / <code>.xml</code> or click to upload Build B</span>
+          </div>
+          <textarea id="codeInputB" class="code-textarea" rows="3" spellcheck="false" placeholder="Paste Build B share code, XML, or pobb.in link..."></textarea>
+        </div>
+      </div>
+
+      <div id="compareError" class="error-banner" role="alert" hidden></div>
+
+      <div class="compare-run-bar">
+        <button type="button" class="btn btn-primary" id="btnRunCompare">Compare Builds (VS)</button>
+        <button type="button" class="btn btn-secondary" id="btnCopyCompareLink" hidden>Copy Shareable Diff Link</button>
+        <span id="compareLinkStatus" class="copy-status" role="status"></span>
+      </div>
+
+      <!-- COMPARE ARENA OUTPUT -->
+      <div id="compareArena" class="compare-arena" hidden>
+        <!-- Dual Emblem Banner with Center VS Medallion -->
+        <div class="vs-banner forge-panel forge-chamfer">
+          <div class="vs-side vs-side-a" id="vsBannerA"></div>
+          <div class="vs-medallion" aria-hidden="true"><span>VS</span></div>
+          <div class="vs-side vs-side-b" id="vsBannerB"></div>
+        </div>
+
+        <!-- Headline Delta Bars -->
+        <div class="forge-panel">
+          <div class="panel-head">
+            <h2>Headline Stat Deltas (Build A → Build B)</h2>
+            <span class="panel-note">Emerald ▲ = upgrade &nbsp;|&nbsp; Ember ▼ = regression</span>
+          </div>
+          <div id="compareDeltaBars" class="delta-bars-grid"></div>
+        </div>
+
+        <!-- Radar + Segmented Resistance & Attribute Gauges -->
+        <div class="two-col">
+          <div class="forge-panel">
+            <div class="panel-head">
+              <h2>6-Axis Combat &amp; Defence Radar</h2>
+              <span class="panel-note">Steel = Build A &nbsp;|&nbsp; Brass = Build B</span>
+            </div>
+            <div class="radar-wrap">
+              <canvas id="compareRadarChart" aria-label="6-axis combat radar comparison"></canvas>
+            </div>
+            <div id="compareRadarTable" class="radar-mini-grid"></div>
+          </div>
+
+          <div class="forge-panel">
+            <div class="panel-head">
+              <h2>Segmented Resistances &amp; Attributes</h2>
+              <span class="panel-note">Build A (top) vs. Build B (bottom)</span>
+            </div>
+            <div id="compareResBars" class="seg-compare-list"></div>
+            <div class="sub-head">
+              <h3>Attributes &amp; Spirit</h3>
+            </div>
+            <div id="compareAttrBars" class="seg-compare-list"></div>
+          </div>
+        </div>
+
+        <!-- Support Gem Diff + Gear Slot Diff -->
+        <div class="two-col">
+          <div class="forge-panel">
+            <div class="panel-head">
+              <h2>Changed Support Gems &amp; Skill Links</h2>
+              <span id="compareSkillDiffCount" class="tag-chip"></span>
+            </div>
+            <div id="compareSkillDiff" class="diff-card-list"></div>
+          </div>
+
+          <div class="forge-panel">
+            <div class="panel-head">
+              <h2>Swapped &amp; Modified Gear Slots</h2>
+              <span id="compareGearDiffCount" class="tag-chip"></span>
+            </div>
+            <div id="compareGearDiff" class="diff-card-list"></div>
           </div>
         </div>
       </div>
@@ -322,7 +469,7 @@
 
   <footer class="site-footer">
     <div class="footer-inner">
-      <span>PoB2 Workbench — 100% client-side Path of Building 2 build decoder &amp; optimizer.</span>
+      <span>PoB2 Build Studio — 100% client-side Path of Building 2 decoder, diff studio &amp; optimizer.</span>
       <a href="https://github.com/Demonad112/POB2-workbench" target="_blank" rel="noopener noreferrer">GitHub Repository</a>
     </div>
   </footer>

@@ -1,7 +1,8 @@
 /**
- * PoB2 Client-Side Decoder & XML Parser
- * Decodes Path of Building 2 base64url+zlib share codes (with tolerant truncation recovery)
- * and raw PoB2 XML exports into structured character, damage, defence, skill, item, tree, and config data.
+ * PoB2 Client-Side Decoder, URL Hash Sharing & XML Parser
+ * Decodes Path of Building 2 base64url+zlib share codes (with tolerant truncation recovery),
+ * raw PoB2 XML exports, Build Studio #build= / #compare= links, and pobb.in URLs
+ * into structured character, damage, defence, skill, item, tree, and config data.
  */
 
 (function (global) {
@@ -33,6 +34,8 @@
     'Armour:', 'Evasion:', 'Energy Shield:', 'Spirit:',
     'Physical Damage:', 'Elemental Damage:', 'Critical Hit Chance:', 'Attacks per Second:',
   ];
+
+  const MAX_SAFE_SHARE_URL_LEN = 8000;
 
   function base64UrlToUint8Array(code) {
     const cleaned = code.replace(/\s+/g, '');
@@ -76,6 +79,89 @@
     }
     const deflated = global.pako.deflate(xmlText, { level: 9 });
     return uint8ArrayToBase64Url(deflated);
+  }
+
+  /**
+   * Extract a raw PoB2 code if the user pasted a Studio #build= URL or pobb.in link.
+   */
+  async function resolvePobInput(input) {
+    const trimmed = (input || '').trim();
+    if (!trimmed) {
+      throw new Error('Paste a PoB2 share code, pobb.in link, or upload a .txt / .xml export first.');
+    }
+
+    // Check if user pasted a Build Studio #build= link
+    const hashBuildMatch = trimmed.match(/#build=([A-Za-z0-9\-_=+%]+)/);
+    if (hashBuildMatch) {
+      return decodeURIComponent(hashBuildMatch[1]);
+    }
+
+    // Check if user pasted a pobb.in URL
+    const pobbinMatch = trimmed.match(/^https?:\/\/(?:www\.)?pobb\.in\/([A-Za-z0-9_-]+)(?:\/raw)?\/?$/i);
+    if (pobbinMatch) {
+      const id = pobbinMatch[1];
+      const rawUrl = `https://pobb.in/${id}/raw`;
+      if (typeof fetch !== 'function') {
+        throw new Error('Direct pobb.in fetch requires a browser environment. Paste the raw PoB2 share code instead.');
+      }
+      try {
+        const res = await fetch(rawUrl, { mode: 'cors' });
+        if (!res.ok) {
+          throw new Error(`pobb.in returned HTTP ${res.status}`);
+        }
+        const text = (await res.text()).trim();
+        if (!text) throw new Error('pobb.in returned an empty response.');
+        return text;
+      } catch (err) {
+        throw new Error(
+          `Could not fetch ${rawUrl} directly (${err.message || 'CORS blocked by browser'}). Open the pobb.in link, click "Copy" for the PoB2 code, and paste it here.`
+        );
+      }
+    }
+
+    return trimmed;
+  }
+
+  /**
+   * Build a shareable URL hash (#build= or #compare=) and flag if it exceeds safe chat URL lengths.
+   */
+  function createShareUrl(baseUrl, codeA, codeB) {
+    const cleanBase = String(baseUrl || '').split('#')[0];
+    const stripPad = (c) => String(c || '').replace(/\s+/g, '').replace(/=+$/, '');
+    let url = '';
+    if (codeB) {
+      url = `${cleanBase}#compare=${encodeURIComponent(stripPad(codeA))}|${encodeURIComponent(stripPad(codeB))}`;
+    } else {
+      url = `${cleanBase}#build=${encodeURIComponent(stripPad(codeA))}`;
+    }
+    return {
+      url,
+      length: url.length,
+      exceedsLimit: url.length > MAX_SAFE_SHARE_URL_LEN,
+      limit: MAX_SAFE_SHARE_URL_LEN,
+    };
+  }
+
+  /**
+   * Parse window.location.hash for #build= or #compare= payloads.
+   */
+  function parseHashPayload(hashStr) {
+    const raw = String(hashStr || '').replace(/^#/, '');
+    if (!raw) return null;
+    if (raw.startsWith('build=')) {
+      const code = decodeURIComponent(raw.slice(6)).trim();
+      return code ? { type: 'build', code } : null;
+    }
+    if (raw.startsWith('compare=')) {
+      const rest = raw.slice(8);
+      const parts = rest.split('|');
+      if (parts.length >= 2) {
+        const codeA = decodeURIComponent(parts[0]).trim();
+        const codeB = decodeURIComponent(parts[1]).trim();
+        if (codeA && codeB) return { type: 'compare', codeA, codeB };
+      }
+    }
+    return null;
   }
 
   /**
@@ -584,6 +670,9 @@
   global.PoB2Decoder = {
     decodePobInput,
     encodePobCode,
+    resolvePobInput,
+    createShareUrl,
+    parseHashPayload,
     extractBuildData,
     decodeAndParse,
     parseItemText,
