@@ -2058,7 +2058,9 @@ code {
 
 .studio-modal {
   width: 100%;
-  max-width: 560px;
+  max-width: 650px;
+  max-height: 90vh;
+  overflow-y: auto;
 }
 
 .modal-fields {
@@ -2511,3 +2513,50 @@ code {
 .delta-neg { color: var(--signal-ember); }
 .delta-flat { color: var(--ink-muted); }
 .muted-cell { text-align: center; color: var(--ink-muted); padding: 1rem !important; }
+
+
+/* Render LuaJIT Card & Engine Comparison Table inside Modal */
+.render-status-card {
+  margin-top: 0.75rem;
+  border-left: 3px solid var(--accent-gold);
+}
+
+.engine-compare-box {
+  margin-top: 0.85rem;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-hairline);
+  border-radius: 4px;
+  padding: 0.75rem 0.9rem;
+}
+
+.engine-compare-title {
+  font-family: var(--font-display);
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--accent-gold);
+  margin-bottom: 0.5rem;
+}
+
+.engine-compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.engine-compare-table th,
+.engine-compare-table td {
+  text-align: left;
+  padding: 0.38rem 0.45rem;
+  border-bottom: 1px solid var(--border-hairline);
+  vertical-align: top;
+}
+
+.engine-compare-table th {
+  color: var(--ink-muted);
+  font-weight: 600;
+}
+
+.engine-compare-table tr:last-child td {
+  border-bottom: none;
+}

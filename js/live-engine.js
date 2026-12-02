@@ -11,6 +11,7 @@
   'use strict';
 
   const STORAGE_KEY = 'pob2_studio_live_engine_v1';
+  const HOSTED_RENDER_ENDPOINT = 'https://pob2-workbench-worker.onrender.com';
   const WORKER_SCRIPT = 'js/pob2-wasm-worker.js';
 
   let worker = null;
@@ -300,6 +301,7 @@
 
   global.PoB2LiveEngine = {
     STORAGE_KEY,
+    HOSTED_RENDER_ENDPOINT,
     getConfig,
     saveConfig,
     getMode,

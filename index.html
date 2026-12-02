@@ -867,6 +867,56 @@
         </div>
       </div>
 
+      <div class="wasm-status-card render-status-card">
+        <div class="wasm-status-head">
+          <strong>Hosted Render LuaJIT Server (Optional Override)</strong>
+          <span id="renderModalBadge" class="tag-chip">Standby</span>
+        </div>
+        <p class="panel-desc" style="margin:0.35rem 0 0.75rem">
+          Routes calculations to the live native <code>LuaJIT 2.1</code> Docker worker at <code>pob2-workbench-worker.onrender.com</code>. Useful for offloading RAM on older/mobile devices or cross-checking native LuaJIT vs. WASM results.
+        </p>
+        <div class="export-actions" style="margin-top:0">
+          <button type="button" class="btn btn-primary btn-sm" id="btnUseRenderWorker">Use Render LuaJIT Server</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnSwitchToWasmQuick" hidden>Switch Back to WASM</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnTestRenderQuick">Test Render /health</button>
+        </div>
+      </div>
+
+      <div class="engine-compare-box">
+        <div class="engine-compare-title">Why choose one over the other?</div>
+        <table class="engine-compare-table">
+          <thead>
+            <tr>
+              <th>Aspect</th>
+              <th>In-Browser WASM (Default)</th>
+              <th>Render LuaJIT Server</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Speed &amp; Wake</strong></td>
+              <td>Zero server wake; &lt;1s init once cached (~4.7 MB)</td>
+              <td>~45–60s cold wake after 15 min idle; fast native JIT when warm</td>
+            </tr>
+            <tr>
+              <td><strong>Device Load</strong></td>
+              <td>Runs locally in your browser (~40 MB RAM)</td>
+              <td>Zero local download or CPU/RAM load on your device</td>
+            </tr>
+            <tr>
+              <td><strong>Runtime</strong></td>
+              <td>Lua 5.2 WASM + C shims (100% offline-capable)</td>
+              <td>Native Linux LuaJIT 2.1 (great for cross-verifying edge cases)</td>
+            </tr>
+            <tr>
+              <td><strong>Best For</strong></td>
+              <td>Daily use, instant What-Ifs, full privacy</td>
+              <td>Low-RAM phones/tablets or verifying native LuaJIT parity</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
       <details id="engineAdvancedDetails" class="engine-advanced-details">
         <summary>Advanced: Optional External HTTP Worker Override</summary>
         <p class="panel-desc" style="margin:0.5rem 0 0.75rem">

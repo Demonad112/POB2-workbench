@@ -1702,6 +1702,14 @@
       const dot = $('engineStatusDot');
       if (dot) dot.classList.toggle('is-connected', mode === 'http' || wasmReady || mode === 'wasm');
 
+      const renderBadge = $('renderModalBadge');
+      const isRenderActive = Boolean(cfg.endpoint && cfg.endpoint === PoB2LiveEngine.HOSTED_RENDER_ENDPOINT);
+      if (renderBadge) {
+        renderBadge.textContent = isRenderActive ? 'Active' : 'Standby';
+        renderBadge.className = isRenderActive ? 'tag-chip tag-safe' : 'tag-chip';
+      }
+      if ($('btnUseRenderWorker')) $('btnUseRenderWorker').disabled = isRenderActive;
+      if ($('btnSwitchToWasmQuick')) $('btnSwitchToWasmQuick').hidden = !isRenderActive;
       const badge = $('wasmModalBadge');
       if (badge) {
         if (mode === 'http') {
@@ -1786,6 +1794,47 @@
         refreshEngineStatusUi();
         resEl.style.color = '#9c9689';
         resEl.textContent = 'Local WASM cache cleared. The data pack will re-download on next Live Calc.';
+      });
+    }
+
+    if ($('btnUseRenderWorker')) {
+      $('btnUseRenderWorker').addEventListener('click', () => {
+        const url = PoB2LiveEngine.HOSTED_RENDER_ENDPOINT;
+        PoB2LiveEngine.saveConfig(url, '');
+        if ($('engineEndpointInput')) $('engineEndpointInput').value = url;
+        if ($('engineTokenInput')) $('engineTokenInput').value = '';
+        refreshEngineStatusUi();
+        const resEl = $('engineTestResult');
+        resEl.style.color = '#8ee0b2';
+        resEl.textContent = 'Switched to Hosted Render LuaJIT Server. Note: first request after 15 min idle may take ~45–60s to wake.';
+      });
+    }
+
+    if ($('btnSwitchToWasmQuick')) {
+      $('btnSwitchToWasmQuick').addEventListener('click', () => {
+        PoB2LiveEngine.saveConfig('', '');
+        if ($('engineEndpointInput')) $('engineEndpointInput').value = '';
+        if ($('engineTokenInput')) $('engineTokenInput').value = '';
+        refreshEngineStatusUi();
+        const resEl = $('engineTestResult');
+        resEl.style.color = '#8ee0b2';
+        resEl.textContent = 'Switched back to 100% local In-Browser WASM Engine (Default).';
+      });
+    }
+
+    if ($('btnTestRenderQuick')) {
+      $('btnTestRenderQuick').addEventListener('click', async () => {
+        const resEl = $('engineTestResult');
+        resEl.style.color = '#9c9689';
+        resEl.textContent = 'Pinging Render worker /health (may take ~45s if waking from sleep)...';
+        const res = await PoB2LiveEngine.testConnection(PoB2LiveEngine.HOSTED_RENDER_ENDPOINT, '');
+        if (res.ok) {
+          resEl.style.color = '#8ee0b2';
+          resEl.textContent = `Render LuaJIT Online: ${res.data?.engine || 'PathOfBuilding-PoE2'} (status: ${res.data?.status || 'ok'})`;
+        } else {
+          resEl.style.color = '#f4a4a1';
+          resEl.textContent = res.error;
+        }
       });
     }
 
