@@ -2560,3 +2560,8 @@ code {
 .engine-compare-table tr:last-child td {
   border-bottom: none;
 }
+
+.btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}

@@ -1703,7 +1703,7 @@
       if (dot) dot.classList.toggle('is-connected', mode === 'http' || wasmReady || mode === 'wasm');
 
       const renderBadge = $('renderModalBadge');
-      const isRenderActive = Boolean(cfg.endpoint && cfg.endpoint === PoB2LiveEngine.HOSTED_RENDER_ENDPOINT);
+      const isRenderActive = Boolean(cfg.endpoint && cfg.endpoint === (PoB2LiveEngine.HOSTED_RENDER_ENDPOINT || 'https://pob2-workbench-worker.onrender.com'));
       if (renderBadge) {
         renderBadge.textContent = isRenderActive ? 'Active' : 'Standby';
         renderBadge.className = isRenderActive ? 'tag-chip tag-safe' : 'tag-chip';
@@ -1799,7 +1799,7 @@
 
     if ($('btnUseRenderWorker')) {
       $('btnUseRenderWorker').addEventListener('click', () => {
-        const url = PoB2LiveEngine.HOSTED_RENDER_ENDPOINT;
+        const url = PoB2LiveEngine.HOSTED_RENDER_ENDPOINT || 'https://pob2-workbench-worker.onrender.com';
         PoB2LiveEngine.saveConfig(url, '');
         if ($('engineEndpointInput')) $('engineEndpointInput').value = url;
         if ($('engineTokenInput')) $('engineTokenInput').value = '';
@@ -1827,7 +1827,7 @@
         const resEl = $('engineTestResult');
         resEl.style.color = '#9c9689';
         resEl.textContent = 'Pinging Render worker /health (may take ~45s if waking from sleep)...';
-        const res = await PoB2LiveEngine.testConnection(PoB2LiveEngine.HOSTED_RENDER_ENDPOINT, '');
+        const res = await PoB2LiveEngine.testConnection(PoB2LiveEngine.HOSTED_RENDER_ENDPOINT || 'https://pob2-workbench-worker.onrender.com', '');
         if (res.ok) {
           resEl.style.color = '#8ee0b2';
           resEl.textContent = `Render LuaJIT Online: ${res.data?.engine || 'PathOfBuilding-PoE2'} (status: ${res.data?.status || 'ok'})`;

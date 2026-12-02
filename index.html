@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=20261202b" />
   <script defer src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <script defer src="js/pob2-decoder.js"></script>
@@ -17,10 +17,10 @@
   <script defer src="js/pob2-boss-matrix.js"></script>
   <script defer src="js/pob2-timeline.js"></script>
   <script defer src="js/pob2-card-export.js"></script>
-  <script defer src="js/live-engine.js"></script>
+  <script defer src="js/live-engine.js?v=20261202b"></script>
   <script defer src="js/progression-advisor.js"></script>
   <script defer src="js/sample-build.js"></script>
-  <script defer src="js/app.js"></script>
+  <script defer src="js/app.js?v=20261202b"></script>
 </head>
 <body>
   <header class="topbar">
@@ -882,6 +882,8 @@
         </div>
       </div>
 
+      <div id="engineTestResult" class="copy-status" style="margin-top:0.75rem" role="status"></div>
+
       <div class="engine-compare-box">
         <div class="engine-compare-title">Why choose one over the other?</div>
         <table class="engine-compare-table">
@@ -939,7 +941,6 @@
         </div>
       </details>
 
-      <div id="engineTestResult" class="copy-status" style="margin-top:0.75rem" role="status"></div>
     </div>
   </div>
 

@@ -1,66 +1,128 @@
 #!/usr/bin/env python3
 """
 PoB2 Build Studio — Live Headless PoB2 Engine HTTP Worker
-Runs PathOfBuilding-PoE2 headlessly via LuaJIT (HeadlessWrapper.lua) and exposes:
-  - GET  /health    -> worker readiness & LuaJIT status
-  - POST /api/calc  -> evaluates --groups (TotalDPS vs CombinedDPS + showAverage),
-                       live defences, and optional what-if custom modifiers.
+Maintains a warm persistent LuaJIT daemon running PathOfBuilding-PoE2 HeadlessWrapper.lua
+(booting PoB2 data ONCE instead of per-request) plus an in-memory SHA-256 LRU cache.
 """
 
+from collections import OrderedDict
+import hashlib
 import json
 import os
 import subprocess
 import tempfile
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("PORT", "8080"))
 POB2_DIR = os.environ.get("POB2_DIR", "/opt/PathOfBuilding-PoE2")
 API_TOKEN = os.environ.get("API_TOKEN", "").strip()
-ALLOWED_ORIGIN = os.environ.get("ALLOWED_ORIGIN", "*")
-CALC_TIMEOUT = int(os.environ.get("CALC_TIMEOUT", "25"))
-MAX_BODY_BYTES = 1_500_000  # 1.5 MB XML safety cap
+ALLOWED_ORIGIN = os.environ.get("ALLOWED_ORIGIN", "*").strip()
+CALC_TIMEOUT = int(os.environ.get("CALC_TIMEOUT", "90"))
+MAX_BODY_BYTES = 1_500_000
+MAX_CACHE_ENTRIES = 64
 LUA_DRIVER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "headless_calc.lua")
 
 
-def run_pob2_luajit(xml_text: str, what_if_mods: list) -> dict:
-    """Invoke LuaJIT with HeadlessWrapper.lua on a temporary XML file and return JSON output."""
-    with tempfile.TemporaryDirectory(prefix="pob2_calc_") as tmpdir:
-        xml_path = os.path.join(tmpdir, "build.xml")
-        mods_path = os.path.join(tmpdir, "what_if.txt")
-        with open(xml_path, "w", encoding="utf-8") as f:
-            f.write(xml_text)
-        with open(mods_path, "w", encoding="utf-8") as f:
-            f.write("\n".join(str(m).strip() for m in (what_if_mods or []) if str(m).strip()))
+class WarmLuaJITDaemon:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.proc = None
+        self.ready = False
+        self.cache = OrderedDict()
 
+    def _start_locked(self):
+        if self.proc and self.proc.poll() is None and self.ready:
+            return
+        self._kill_locked()
         src_dir = os.path.join(POB2_DIR, "src")
-        env = os.environ.copy()
-        env["POB2_XML_PATH"] = xml_path
-        env["POB2_WHAT_IF_PATH"] = mods_path
-
-        proc = subprocess.run(
-            ["luajit", LUA_DRIVER],
+        self.proc = subprocess.Popen(
+            ["luajit", LUA_DRIVER, "--daemon"],
             cwd=src_dir,
-            env=env,
-            capture_output=True,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
             text=True,
-            timeout=CALC_TIMEOUT,
+            bufsize=1,
         )
-        if proc.returncode != 0:
-            raise RuntimeError(f"LuaJIT exited {proc.returncode}: {(proc.stderr or proc.stdout)[-400:]}")
+        # Wait for __POB2_READY__
+        while True:
+            line = self.proc.stdout.readline()
+            if not line:
+                rc = self.proc.poll()
+                raise RuntimeError(f"LuaJIT daemon failed during boot (exit {rc})")
+            if "__POB2_READY__" in line:
+                self.ready = True
+                print("Warm LuaJIT PoB2 daemon ready.", flush=True)
+                return
 
-        marker = "__POB2_JSON_START__"
-        out = proc.stdout or ""
-        idx = out.rfind(marker)
-        if idx == -1:
-            raise RuntimeError("Worker did not emit JSON payload marker.")
-        raw_json = out[idx + len(marker):].strip()
-        return json.loads(raw_json)
+    def _kill_locked(self):
+        self.ready = False
+        if self.proc:
+            try:
+                self.proc.kill()
+                self.proc.wait(timeout=3)
+            except Exception:
+                pass
+            self.proc = None
+
+    def prewarm_async(self):
+        def _bg():
+            with self.lock:
+                try:
+                    self._start_locked()
+                except Exception as exc:
+                    print(f"Prewarm failed (will retry on first request): {exc}", flush=True)
+        threading.Thread(target=_bg, daemon=True).start()
+
+    def calculate(self, xml_text: str, what_if_mods: list) -> dict:
+        clean_mods = [str(m).strip() for m in (what_if_mods or []) if str(m).strip()]
+        cache_key = hashlib.sha256((xml_text + "\n---\n" + "\n".join(clean_mods)).encode("utf-8")).hexdigest()
+
+        with self.lock:
+            if cache_key in self.cache:
+                self.cache.move_to_end(cache_key)
+                return self.cache[cache_key]
+
+            self._start_locked()
+
+            with tempfile.TemporaryDirectory(prefix="pob2_calc_") as tmpdir:
+                xml_path = os.path.join(tmpdir, "build.xml")
+                mods_path = os.path.join(tmpdir, "what_if.txt")
+                with open(xml_path, "w", encoding="utf-8") as f:
+                    f.write(xml_text)
+                with open(mods_path, "w", encoding="utf-8") as f:
+                    f.write("\n".join(clean_mods))
+
+                try:
+                    self.proc.stdin.write(f"{xml_path}\t{mods_path}\n")
+                    self.proc.stdin.flush()
+
+                    while True:
+                        line = self.proc.stdout.readline()
+                        if not line:
+                            self._kill_locked()
+                            raise RuntimeError("LuaJIT daemon exited unexpectedly during calculation.")
+                        if line.startswith("__POB2_RESULT__"):
+                            result = json.loads(line[len("__POB2_RESULT__"):].strip())
+                            self.cache[cache_key] = result
+                            if len(self.cache) > MAX_CACHE_ENTRIES:
+                                self.cache.popitem(last=False)
+                            return result
+                        if line.startswith("__POB2_ERROR__"):
+                            raise RuntimeError(line[len("__POB2_ERROR__"):].strip())
+                except Exception:
+                    self._kill_locked()
+                    raise
+
+
+DAEMON = WarmLuaJITDaemon()
 
 
 class WorkerHandler(BaseHTTPRequestHandler):
     def _send_cors_headers(self):
         self.send_header("Access-Control-Allow-Origin", ALLOWED_ORIGIN)
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, HEAD, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
 
     def _send_json(self, status: int, payload: dict):
@@ -75,8 +137,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
     def _check_auth(self) -> bool:
         if not API_TOKEN:
             return True
-        auth = self.headers.get("Authorization", "")
-        return auth == f"Bearer {API_TOKEN}"
+        return self.headers.get("Authorization", "") == f"Bearer {API_TOKEN}"
 
     def do_OPTIONS(self):
         self.send_response(204)
@@ -94,6 +155,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 "status": "ok",
                 "engine": "PathOfBuilding-PoE2",
                 "pob2_src_present": os.path.isdir(os.path.join(POB2_DIR, "src")),
+                "daemon_warm": DAEMON.ready,
             })
             return
         self._send_json(404, {"error": "Not found"})
@@ -129,15 +191,14 @@ class WorkerHandler(BaseHTTPRequestHandler):
 
         what_if_mods = payload.get("what_if_mods") or []
         try:
-            result = run_pob2_luajit(xml_text, what_if_mods)
+            result = DAEMON.calculate(xml_text, what_if_mods)
             self._send_json(200, result)
-        except subprocess.TimeoutExpired:
-            self._send_json(504, {"error": f"PoB2 calculation timed out after {CALC_TIMEOUT}s."})
         except Exception as exc:
             self._send_json(500, {"error": str(exc)})
 
 
 if __name__ == "__main__":
+    DAEMON.prewarm_async()
     server = ThreadingHTTPServer(("0.0.0.0", PORT), WorkerHandler)
-    print(f"PoB2 Live Engine Worker listening on 0.0.0.0:{PORT}")
+    print(f"PoB2 Live Engine Worker listening on 0.0.0.0:{PORT}", flush=True)
     server.serve_forever()
