@@ -17,6 +17,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN git clone --depth 1 https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2.git "${POB2_DIR}"
 
 WORKDIR /app
+COPY transpile_pob2.py /app/transpile_pob2.py
+RUN python3 /app/transpile_pob2.py "${POB2_DIR}"
+
 COPY headless_calc.lua /app/headless_calc.lua
 COPY server.py /app/server.py
 
