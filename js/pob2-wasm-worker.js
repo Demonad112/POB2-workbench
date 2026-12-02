@@ -432,7 +432,7 @@ end
 -- =========================================================================
 -- TOOL 1: Stat Weight & Bottleneck Finder ("Why did my damage hit a wall?")
 -- =========================================================================
-function __pob2_stat_weights(reloadXml)
+function __pob2_stat_weights(reloadXml, pinnacleBoss)
   __pob2_ensure_loaded(reloadXml)
 
   local probes = {
@@ -446,17 +446,32 @@ function __pob2_stat_weights(reloadXml)
     { id='pen',         category='offense', short='+15% Ele Penetration',       mod='Damage Penetrates 15% Elemental Resistances' },
     { id='life',        category='defense', short='+150 Maximum Life',          mod='+150 to maximum Life' },
     { id='es',          category='defense', short='+150 Maximum Energy Shield', mod='+150 to maximum Energy Shield' },
+    { id='evasion',     category='defense', short='+400 Evasion Rating',        mod='+400 to Evasion Rating' },
     { id='chaos_res',   category='defense', short='+20% Chaos Resistance',      mod='+20% to Chaos Resistance' },
   }
 
-  local base = build.calcsTab.mainOutput or {}
-  local baseDps = __pob2_num(base.CombinedDPS or base.TotalDPS)
-  local baseEhp = __pob2_num(base.TotalEHP)
-  local skillName = __pob2_active_skill_name()
   local prevCustom = build.configTab.input.customMods or ''
+  local prevBoss = build.configTab.input.enemyIsBoss
+  local prevKilled = build.configTab.input.conditionKilledRecently
+  local prevKilledDot = build.configTab.input.conditionKilledAffectedByDoT
 
+  local baseDps, baseEhp = 0, 0
+  local skillName = __pob2_active_skill_name()
   local results = {}
+
   local ok, runErr = pcall(function()
+    if pinnacleBoss then
+      build.configTab.input.enemyIsBoss = 'Pinnacle'
+      build.configTab.input.conditionKilledRecently = false
+      build.configTab.input.conditionKilledAffectedByDoT = false
+      build.configTab:BuildModList()
+      build.buildFlag = true
+      runCallback('OnFrame')
+    end
+    local base = build.calcsTab.mainOutput or {}
+    baseDps = __pob2_num(base.CombinedDPS or base.TotalDPS)
+    baseEhp = __pob2_num(base.TotalEHP)
+
     for _, p in ipairs(probes) do
       build.configTab.input.customMods = prevCustom .. '\\n' .. p.mod
       build.configTab:BuildModList()
@@ -480,8 +495,11 @@ function __pob2_stat_weights(reloadXml)
     end
   end)
 
-  -- Always restore customMods cleanly
+  -- Always restore configTab state cleanly
   build.configTab.input.customMods = prevCustom
+  build.configTab.input.enemyIsBoss = prevBoss
+  build.configTab.input.conditionKilledRecently = prevKilled
+  build.configTab.input.conditionKilledAffectedByDoT = prevKilledDot
   build.configTab:BuildModList()
   build.buildFlag = true
   runCallback('OnFrame')
@@ -500,8 +518,9 @@ function __pob2_stat_weights(reloadXml)
   end
 
   return string.format(
-    '{"skill":"%s","base_dps":%.2f,"base_ehp":%.2f,"probes":[%s]}',
+    '{"skill":"%s","pinnacle_boss":%s,"base_dps":%.2f,"base_ehp":%.2f,"probes":[%s]}',
     __pob2_json_escape(skillName),
+    pinnacleBoss and 'true' or 'false',
     baseDps, baseEhp,
     table.concat(rowsJson, ',')
   )
@@ -688,6 +707,7 @@ function __pob2_support_prepare(reloadXml, sgIdx)
 
   local activeSkill = sg.displaySkillList[1]
   local skillName = (activeSkill.activeEffect and activeSkill.activeEffect.grantedEffect and activeSkill.activeEffect.grantedEffect.name) or sg.label or ('Group ' .. sgIdx)
+  local showAvg = (activeSkill.activeEffect and activeSkill.activeEffect.grantedEffect and activeSkill.activeEffect.grantedEffect.statSet and activeSkill.activeEffect.grantedEffect.statSet.showAverage) or false
 
   local existing = {}
   local currentSupports = {}
@@ -719,6 +739,7 @@ function __pob2_support_prepare(reloadXml, sgIdx)
     sgIdx = sgIdx,
     sg = sg,
     skillName = skillName,
+    showAverage = showAvg,
     currentSupports = currentSupports,
     calcFunc = calcFunc,
     baseCombined = baseCombined,
@@ -825,9 +846,9 @@ function __pob2_support_finish()
 
   local allTop, standardTop = {}, {}
   for _, x in ipairs(st.results) do
-    if #allTop < 12 then table.insert(allTop, encSup(x)) end
-    if not x.is_lineage and #standardTop < 8 then table.insert(standardTop, encSup(x)) end
-    if #allTop >= 12 and #standardTop >= 8 then break end
+    if #allTop < 24 then table.insert(allTop, encSup(x)) end
+    if not x.is_lineage and #standardTop < 20 then table.insert(standardTop, encSup(x)) end
+    if #allTop >= 24 and #standardTop >= 20 then break end
   end
 
   local curSupJson = {}
@@ -836,8 +857,8 @@ function __pob2_support_finish()
   end
 
   local json = string.format(
-    '{"skill":"%s","socket_group":%d,"compatible_count":%d,"upgrade_count":%d,"base_combined_dps":%.2f,"base_total_dps":%.2f,"base_mana_cost":%.1f,"current_supports":[%s],"top_supports":[%s],"standard_supports":[%s]}',
-    __pob2_json_escape(st.skillName), st.sgIdx, #st.candidates, #st.results,
+    '{"skill":"%s","socket_group":%d,"show_average":%s,"compatible_count":%d,"upgrade_count":%d,"base_combined_dps":%.2f,"base_total_dps":%.2f,"base_mana_cost":%.1f,"current_supports":[%s],"top_supports":[%s],"standard_supports":[%s]}',
+    __pob2_json_escape(st.skillName), st.sgIdx, st.showAverage and 'true' or 'false', #st.candidates, #st.results,
     st.baseCombined, st.baseTotal, st.baseMana,
     table.concat(curSupJson, ','),
     table.concat(allTop, ','),
@@ -904,6 +925,9 @@ function __pob2_eval_item_on_slot(rawText, slotOverride)
   local coldB, coldN = __pob2_num(calcBase.ColdResist), __pob2_num(out.ColdResist)
   local lightB, lightN = __pob2_num(calcBase.LightningResist), __pob2_num(out.LightningResist)
   local chaosB, chaosN = __pob2_num(calcBase.ChaosResist), __pob2_num(out.ChaosResist)
+  local fireOcB, fireOcN = __pob2_num(calcBase.FireResistOverCap), __pob2_num(out.FireResistOverCap)
+  local coldOcB, coldOcN = __pob2_num(calcBase.ColdResistOverCap), __pob2_num(out.ColdResistOverCap)
+  local lightOcB, lightOcN = __pob2_num(calcBase.LightningResistOverCap), __pob2_num(out.LightningResistOverCap)
 
   local warnings = {}
   if strNew < reqStr then
@@ -928,6 +952,15 @@ function __pob2_eval_item_on_slot(rawText, slotOverride)
   end
   if lightN < 75 and lightN < lightB then
     table.insert(warnings, string.format('Lightning Resistance drops below cap (%d%% -> %d%%)', math.floor(lightB), math.floor(lightN)))
+  end
+  if fireN >= 75 and fireOcN < 15 and fireOcN < fireOcB then
+    table.insert(warnings, string.format('Tight Fire OverCap (%d%% -> %d%%; <15%% vulnerable to Exposure/Ele Weakness)', math.floor(fireOcB), math.floor(fireOcN)))
+  end
+  if coldN >= 75 and coldOcN < 15 and coldOcN < coldOcB then
+    table.insert(warnings, string.format('Tight Cold OverCap (%d%% -> %d%%; <15%% vulnerable to Exposure/Ele Weakness)', math.floor(coldOcB), math.floor(coldOcN)))
+  end
+  if lightN >= 75 and lightOcN < 15 and lightOcN < lightOcB then
+    table.insert(warnings, string.format('Tight Lightning OverCap (%d%% -> %d%%; <15%% vulnerable to Exposure/Ele Weakness)', math.floor(lightOcB), math.floor(lightOcN)))
   end
 
   local warnJson = {}
@@ -1230,8 +1263,9 @@ async function runStatWeights(msg) {
   await ensureInitialized();
   const t0 = performance.now();
   const { xmlHash, reloadXml } = prepareXmlForRun(msg.xml);
-  postProgress('advisor', 25, 'Probing 11 offensive & defensive stat weights in PoB2 WASM…');
-  const data = execLuaJson(`return __pob2_stat_weights(${reloadXml ? 'true' : 'false'})`, xmlHash);
+  const pinnacle = Boolean(msg.pinnacleBoss);
+  postProgress('advisor', 25, pinnacle ? 'Probing 12 stat weights against Pinnacle Boss in PoB2 WASM…' : 'Probing 12 offensive & defensive stat weights in PoB2 WASM…');
+  const data = execLuaJson(`return __pob2_stat_weights(${reloadXml ? 'true' : 'false'}, ${pinnacle ? 'true' : 'false'})`, xmlHash);
   postProgress('advisor', 100, 'Stat weight analysis complete');
   data.calc_ms = Math.round(performance.now() - t0);
   return data;

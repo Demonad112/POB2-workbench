@@ -2,11 +2,13 @@
  * PoB2 Build Studio — Progression Advisor UI Controller
  *
  * Powers the 4 beginner-friendly, 1-click Endgame Progression & Diagnostics tools
- * directly on top of PoB2LiveEngine's 100% client-side In-Browser WASM Lua Engine:
+ * directly on top of PoB2LiveEngine's 100% client-side In-Browser WASM Lua Engine
+ * and reuses PoB2Optimizer's canonical PoB2 Workbench rules (Sustained vs. Finisher
+ * support filtering, Lineage-off default, and dead-affix gear auditing):
  *   1. Stat Weight & Bottleneck Finder ("Why did my damage hit a wall?")
  *   2. Next-Point Passive Heatmap / Top-5 Nodes & Weakest Leaves
- *   3. Live Support Gem Auto-Ranker (with Mana & Burst/Lineage awareness)
- *   4. Paste-an-Item Tester + Smart Upgrade Suggester
+ *   3. Live Support Gem Auto-Ranker (with Mana, showAverage, & Sustained/Finisher rules)
+ *   4. Paste-an-Item Tester + Smart Upgrade Suggester (with OverCap & dead-mod audit)
  */
 
 (function (global) {
@@ -32,7 +34,8 @@ Adds 15 to 30 Lightning Damage to Attacks
   let activeTool = 'weights';
   let activeBuildRef = null;
   let running = false;
-  let showLineageInRanker = true;
+  let showLineageInRanker = false; // Lineage supports excluded by default per PoB2 Workbench rules
+  let pinnacleStatWeights = false;
   let lastSuggestedText = '';
   let lastSuggestedSlot = '';
 
@@ -70,6 +73,21 @@ Adds 15 to 30 Lightning Damage to Attacks
     if (n > 0.05) return 'delta-pos';
     if (n < -0.05) return 'delta-neg';
     return 'delta-flat';
+  }
+
+  function isFinisherSkill(skillName, showAverage) {
+    if (showAverage) return true;
+    if (global.PoB2Optimizer && typeof global.PoB2Optimizer.isFinisherSkill === 'function') {
+      return global.PoB2Optimizer.isFinisherSkill(skillName);
+    }
+    return /falling thunder|hollow resonance|hammer of the gods|sunder|supercharged slam|plasma blast|snipe|comet|flameblast/i.test(skillName || '');
+  }
+
+  function isFinisherOnlySupport(gemName) {
+    if (global.PoB2Optimizer && typeof global.PoB2Optimizer.isFinisherOnlySupport === 'function') {
+      return global.PoB2Optimizer.isFinisherOnlySupport(gemName);
+    }
+    return /^(culmination|rageforged)/i.test(gemName || '');
   }
 
   function buildCacheKey(build) {
@@ -141,13 +159,16 @@ Adds 15 to 30 Lightning Damage to Attacks
     if (autoRun && activeBuildRef && !running) {
       const cache = getBuildCache(activeBuildRef);
       if (toolId === 'weights') {
-        if (cache.weights) renderStatWeights(cache.weights);
+        const wKey = pinnacleStatWeights ? 'weights_pinnacle' : 'weights_current';
+        if (cache[wKey]) renderStatWeights(cache[wKey]);
         else runStatWeightsTool();
       } else if (toolId === 'passives') {
         if (cache.passives) renderPassiveNodes(cache.passives);
         else runPassiveNodesTool();
       } else if (toolId === 'supports') {
-        if (cache.supports) renderSupportRanker(cache.supports);
+        const sgIdx = Number($('advisorSupportGroupSelect')?.value || 0);
+        const sKey = `supports_${sgIdx}`;
+        if (cache[sKey]) renderSupportRanker(cache[sKey]);
         else runSupportRankerTool();
       } else if (toolId === 'items') {
         if (cache.lastItemTest) renderItemTestResult(cache.lastItemTest);
@@ -174,7 +195,7 @@ Adds 15 to 30 Lightning Damage to Attacks
     if (top2 && top2.dps_delta_pct > 0.5) {
       line1 += ` and ${top2.short} (${fmtSignedPct(top2.dps_delta_pct)} DPS)`;
     }
-    line1 += ` scale ${skill} hardest right now`;
+    line1 += ` scale ${skill} hardest${data.pinnacle_boss ? ' against a Pinnacle Boss' : ' right now'}`;
     if (incProbe && top1.id !== 'inc_dmg' && incProbe.dps_delta_pct > 0.1) {
       const ratio = top1.dps_delta_pct / incProbe.dps_delta_pct;
       if (ratio >= 1.3) {
@@ -228,9 +249,10 @@ Adds 15 to 30 Lightning Damage to Attacks
         })
         .join('');
 
+    const modeTag = data.pinnacle_boss ? 'Pinnacle Boss Calibrated (on-kill stripped)' : 'Current Build Config';
     out.innerHTML = `
       <div class="advisor-diagnosis-box">
-        <div class="advisor-diag-kicker">Bottleneck Diagnosis · ${escapeHtml(data.skill || 'Main Skill')} · Base ${fmtNum(data.base_dps)} DPS / ${fmtNum(data.base_ehp)} EHP</div>
+        <div class="advisor-diag-kicker">Bottleneck Diagnosis · ${escapeHtml(data.skill || 'Main Skill')} · ${modeTag} · Base ${fmtNum(data.base_dps)} DPS / ${fmtNum(data.base_ehp)} EHP</div>
         <p class="advisor-diag-text">${escapeHtml(diag)}</p>
       </div>
       <div class="two-col advisor-split">
@@ -243,7 +265,7 @@ Adds 15 to 30 Lightning Damage to Attacks
           <div class="sw-bars">${renderBars(def, 'ehp_delta_pct', maxDef, 'var(--signal-safe)')}</div>
         </div>
       </div>
-      <div class="advisor-meta-foot">Calculated live in PoB2 WASM (${data.calc_ms || 0} ms) · 11 standardized unit probes · Build state cleanly restored.</div>
+      <div class="advisor-meta-foot">Calculated live in PoB2 WASM (${data.calc_ms || 0} ms) · ${(data.probes || []).length} standardized unit probes · Build config cleanly restored.</div>
     `;
   }
 
@@ -280,13 +302,19 @@ Adds 15 to 30 Lightning Damage to Attacks
         ? `<div class="table-scroll"><table class="data-table">
             <thead><tr><th>Allocated Leaf Node</th><th class="num">DPS if Refunded</th><th class="num">EHP if Refunded</th></tr></thead>
             <tbody>${data.weakest_leaves
-              .map(
-                (l) => `<tr>
-                  <td><strong>${escapeHtml(l.name)}</strong> <span class="tag-chip">${escapeHtml(l.node_type)}</span>${l.stats ? `<div class="node-stats-sub">${escapeHtml(l.stats)}</div>` : ''}</td>
+              .map((l) => {
+                const zeroImpact = Math.abs(l.dps_delta_pct) < 0.05 && Math.abs(l.ehp_delta_pct) < 0.05;
+                return `<tr>
+                  <td>
+                    <strong>${escapeHtml(l.name)}</strong>
+                    <span class="tag-chip">${escapeHtml(l.node_type)}</span>
+                    ${zeroImpact ? '<span class="tag-chip tag-safe">0% Impact — Free Respec</span>' : ''}
+                    ${l.stats ? `<div class="node-stats-sub">${escapeHtml(l.stats)}</div>` : ''}
+                  </td>
                   <td class="num ${deltaClass(l.dps_delta_pct)}">${fmtSignedPct(l.dps_delta_pct)}</td>
                   <td class="num ${deltaClass(l.ehp_delta_pct)}">${fmtSignedPct(l.ehp_delta_pct)}</td>
-                </tr>`
-              )
+                </tr>`;
+              })
               .join('')}</tbody>
           </table></div>`
         : `<p class="panel-note">No safe single-point leaf nodes available to refund on this tree snapshot (${data.allocated_count || 0} allocated nodes).</p>`;
@@ -328,19 +356,50 @@ Adds 15 to 30 Lightning Damage to Attacks
     const out = $('advisorSupportsOutput');
     if (!out) return;
 
-    const list = (showLineageInRanker ? data.top_supports : data.standard_supports) || [];
-    const top8 = list.slice(0, 8);
+    const rawList = (showLineageInRanker ? data.top_supports : data.standard_supports) || [];
+    const finisherSkill = isFinisherSkill(data.skill, data.show_average);
+
+    // Enforce PoB2 Workbench Sustained vs. Finisher Rule:
+    // Never recommend Culmination / Rageforged inside the main table for spammed multi-use skills.
+    const excludedFinisherSups = [];
+    const eligible = [];
+    for (const s of rawList) {
+      if (!finisherSkill && isFinisherOnlySupport(s.name)) {
+        excludedFinisherSups.push(s);
+      } else {
+        eligible.push(s);
+      }
+    }
+    const top8 = eligible.slice(0, 8);
+
+    // Flag any currently socketed finisher-only gem on a spammed skill
+    const badSocketed = !finisherSkill
+      ? (data.current_supports || []).filter((nm) => isFinisherOnlySupport(nm))
+      : [];
+
     const curSups = (data.current_supports || []).length
-      ? data.current_supports.map((s) => `<span class="tag-chip">${escapeHtml(s)}</span>`).join(' ')
+      ? data.current_supports
+          .map((s) => {
+            const cls = !finisherSkill && isFinisherOnlySupport(s) ? 'tag-chip tag-danger' : 'tag-chip';
+            return `<span class="${cls}">${escapeHtml(s)}</span>`;
+          })
+          .join(' ')
       : '<span class="panel-note">None socketed</span>';
+
+    const dpsLabel = data.show_average ? 'Combined DPS (per use)' : 'Combined DPS';
 
     const rows = top8.length
       ? top8
           .map((s, idx) => {
             const badges = [];
             if (s.is_lineage) badges.push('<span class="tag-chip tag-mode">Lineage</span>');
-            if (s.is_burst) badges.push('<span class="tag-chip tag-warn">Burst / Bossing</span>');
-            else if (!s.is_lineage) badges.push('<span class="tag-chip tag-safe">Mapping &amp; Bossing</span>');
+            if (finisherSkill && isFinisherOnlySupport(s.name)) {
+              badges.push('<span class="tag-chip tag-safe">Valid Payoff Support</span>');
+            } else if (s.is_burst) {
+              badges.push('<span class="tag-chip tag-warn">Conditional / Bossing</span>');
+            } else if (!s.is_lineage) {
+              badges.push('<span class="tag-chip tag-safe">Sustained (Map &amp; Boss)</span>');
+            }
             const manaBadge = s.mana_warning
               ? `<span class="tag-chip tag-danger" title="Significant mana cost increase">Mana ${fmtSignedNum(s.mana_delta, 1)}</span>`
               : `<span class="${s.mana_delta > 0 ? 'delta-neg' : 'delta-pos'}">${fmtSignedNum(s.mana_delta, 1)}</span>`;
@@ -357,14 +416,26 @@ Adds 15 to 30 Lightning Damage to Attacks
               </tr>`;
           })
           .join('')
-      : `<tr><td colspan="5" class="muted-cell">No positive DPS support upgrades found for this skill.</td></tr>`;
+      : `<tr><td colspan="5" class="muted-cell">No positive sustained DPS support upgrades found for this skill.</td></tr>`;
+
+    const socketedWarnHtml = badSocketed.length
+      ? `<div class="advisor-alert-box"><strong>Sustained-Skill Warning:</strong> <code>${escapeHtml(badSocketed.join(', '))}</code> is currently socketed on a spammed skill (<strong>${escapeHtml(data.skill)}</strong>). Combo/Rage-consuming supports reset on every cast — move them to a one-use payoff skill like Falling Thunder.</div>`
+      : '';
+
+    const excludedHtml = excludedFinisherSups.length
+      ? `<div class="advisor-meta-foot" style="margin-top:0.65rem;">
+          <strong>Filtered out (Payoff-Only — do not use on spammed ${escapeHtml(data.skill)}):</strong>
+          ${excludedFinisherSups.map((s) => `${escapeHtml(s.name)} (${fmtSignedPct(s.dps_delta_pct)} burst)`).join(' · ')}
+        </div>`
+      : '';
 
     out.innerHTML = `
       <div class="advisor-meta-bar">
-        <span>Main Skill: <strong>${escapeHtml(data.skill || 'Main Skill')}</strong></span>
-        <span>Base: <strong>${fmtNum(data.base_combined_dps)}</strong> Combined DPS · Mana <strong>${fmtNum(data.base_mana_cost, 1)}</strong></span>
+        <span>Skill: <strong>${escapeHtml(data.skill || 'Main Skill')}</strong> <span class="tag-chip">${finisherSkill ? 'One-Use Payoff / Finisher' : 'Spammed Multi-Use'}</span></span>
+        <span>Base: <strong>${fmtNum(data.base_combined_dps)}</strong> ${dpsLabel} · <strong>${fmtNum(data.base_total_dps)}</strong> TotalDPS · Mana <strong>${fmtNum(data.base_mana_cost, 1)}</strong></span>
         <span>Tested <strong>${data.compatible_count || 0}</strong> compatible supports (${data.calc_ms || 0} ms)</span>
       </div>
+      ${socketedWarnHtml}
       <div class="advisor-current-sups">
         <span class="panel-note">Currently socketed:</span> ${curSups}
       </div>
@@ -375,13 +446,14 @@ Adds 15 to 30 Lightning Damage to Attacks
               <th class="num">#</th>
               <th>Support Gem &amp; Role</th>
               <th class="num">% DPS Gain</th>
-              <th class="num">Flat DPS (Combined / Total)</th>
+              <th class="num">Flat DPS (${data.show_average ? 'Per Use / Total' : 'Combined / Total'})</th>
               <th class="num">Mana Cost Delta</th>
             </tr>
           </thead>
           <tbody>${rows}</tbody>
         </table>
       </div>
+      ${excludedHtml}
     `;
   }
 
@@ -389,7 +461,6 @@ Adds 15 to 30 Lightning Damage to Attacks
     const out = $('advisorItemOutput');
     if (!out) return;
 
-    // Populate slot dropdowns if equipped_slots returned
     if (Array.isArray(data.equipped_slots) && data.equipped_slots.length) {
       populateSlotSelects(data.equipped_slots);
     }
@@ -401,16 +472,27 @@ Adds 15 to 30 Lightning Damage to Attacks
 
     const warnHtml = warnings.length
       ? `<div class="advisor-alert-box">
-          <strong>Equipment / Requirement Warnings:</strong>
+          <strong>Equipment, OverCap &amp; Requirement Warnings:</strong>
           <ul>${warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join('')}</ul>
         </div>`
-      : `<div class="advisor-safe-box">No attribute, Spirit, or resistance-cap regressions detected.</div>`;
+      : `<div class="advisor-safe-box">No attribute, Spirit, resistance-cap, or tight OverCap (&lt;15%) regressions detected.</div>`;
+
+    // Cross-reference repo PoB2Optimizer.auditGearAffixes for the targeted slot
+    let slotAuditHtml = '';
+    if (suggestionMeta && activeBuildRef && global.PoB2Optimizer && typeof global.PoB2Optimizer.auditGearAffixes === 'function') {
+      const audits = global.PoB2Optimizer.auditGearAffixes(activeBuildRef) || [];
+      const match = audits.find((a) => (a.slot || '').toLowerCase() === (suggestionMeta.target_slot || '').toLowerCase());
+      if (match && match.issues && match.issues.length) {
+        slotAuditHtml = `<div class="node-stats-sub" style="margin-top:0.35rem;"><strong>Current slot audit:</strong> ${escapeHtml(match.issues.join(' · '))}</div>`;
+      }
+    }
 
     const suggestHeader = suggestionMeta
       ? `<div class="advisor-suggest-banner">
           <div>
             <strong>Suggested Rare Upgrade for ${escapeHtml(suggestionMeta.target_slot)}</strong>
             <p class="panel-note" style="margin:0.2rem 0 0;">${escapeHtml(suggestionMeta.reason || '')}</p>
+            ${slotAuditHtml}
           </div>
           <div class="advisor-suggest-actions">
             <button type="button" class="btn btn-secondary btn-sm" id="btnLoadSuggestedIntoTester">Load into Tester</button>
@@ -514,8 +596,7 @@ Adds 15 to 30 Lightning Damage to Attacks
   function populateSlotSelects(equippedSlots) {
     const testSel = $('advisorItemSlotSelect');
     const sugSel = $('advisorSuggestSlotSelect');
-    const slots = equippedSlots.map((s) => s.slot);
-    if (testSel && testSel.options.length <= 2) {
+    if (testSel && testSel.options.length <= 1) {
       for (const s of equippedSlots) {
         const opt = document.createElement('option');
         opt.value = s.slot;
@@ -523,7 +604,7 @@ Adds 15 to 30 Lightning Damage to Attacks
         testSel.appendChild(opt);
       }
     }
-    if (sugSel && sugSel.options.length <= 2) {
+    if (sugSel && sugSel.options.length <= 1) {
       for (const s of equippedSlots) {
         const opt = document.createElement('option');
         opt.value = s.slot;
@@ -531,7 +612,22 @@ Adds 15 to 30 Lightning Damage to Attacks
         sugSel.appendChild(opt);
       }
     }
-    return slots;
+  }
+
+  function populateSkillGroupSelect(build) {
+    const sel = $('advisorSupportGroupSelect');
+    if (!sel) return;
+    sel.innerHTML = '<option value="0">Main Active Skill</option>';
+    const skills = (build && Array.isArray(build.skills)) ? build.skills : [];
+    skills.forEach((sg, idx) => {
+      if (sg.enabled === false) return;
+      const groupNum = sg.group_index || sg.index || (idx + 1);
+      const label = sg.active_skill || sg.label || `Group ${groupNum}`;
+      const opt = document.createElement('option');
+      opt.value = String(groupNum);
+      opt.textContent = `${sg.is_main ? '★ ' : ''}#${groupNum} ${label}`;
+      sel.appendChild(opt);
+    });
   }
 
   async function runStatWeightsTool() {
@@ -539,8 +635,12 @@ Adds 15 to 30 Lightning Damage to Attacks
     setError('');
     setBusy(true);
     try {
-      const data = await PoB2LiveEngine.runStatWeights(activeBuildRef.raw_xml, { onProgress: setProgress });
-      getBuildCache(activeBuildRef).weights = data;
+      const data = await PoB2LiveEngine.runStatWeights(activeBuildRef.raw_xml, {
+        pinnacleBoss: pinnacleStatWeights,
+        onProgress: setProgress,
+      });
+      const wKey = pinnacleStatWeights ? 'weights_pinnacle' : 'weights_current';
+      getBuildCache(activeBuildRef)[wKey] = data;
       renderStatWeights(data);
     } catch (err) {
       setError(err.message || String(err));
@@ -575,8 +675,12 @@ Adds 15 to 30 Lightning Damage to Attacks
     setError('');
     setBusy(true);
     try {
-      const data = await PoB2LiveEngine.runSupportRanker(activeBuildRef.raw_xml, { onProgress: setProgress });
-      getBuildCache(activeBuildRef).supports = data;
+      const sgIdx = Number($('advisorSupportGroupSelect')?.value || 0);
+      const data = await PoB2LiveEngine.runSupportRanker(activeBuildRef.raw_xml, {
+        socketGroup: sgIdx,
+        onProgress: setProgress,
+      });
+      getBuildCache(activeBuildRef)[`supports_${sgIdx}`] = data;
       renderSupportRanker(data);
     } catch (err) {
       setError(err.message || String(err));
@@ -644,7 +748,6 @@ Adds 15 to 30 Lightning Damage to Attacks
     setError('');
     setProgress(null);
 
-    // Reset slot dropdowns for new build
     const testSel = $('advisorItemSlotSelect');
     const sugSel = $('advisorSuggestSlotSelect');
     if (testSel) testSel.innerHTML = '<option value="">Auto-Detect from Base Type</option>';
@@ -661,19 +764,21 @@ Adds 15 to 30 Lightning Damage to Attacks
       }
       populateSlotSelects(slots);
     }
+    populateSkillGroupSelect(build);
 
     const cache = getBuildCache(build);
+    const wKey = pinnacleStatWeights ? 'weights_pinnacle' : 'weights_current';
     if ($('advisorWeightsOutput')) {
-      if (cache.weights) renderStatWeights(cache.weights);
-      else $('advisorWeightsOutput').innerHTML = '<p class="panel-note">Click <strong>Run Stat Weights</strong> to probe 11 offensive &amp; defensive scalers live in PoB2 WASM.</p>';
+      if (cache[wKey]) renderStatWeights(cache[wKey]);
+      else $('advisorWeightsOutput').innerHTML = '<p class="panel-note">Click <strong>Run Stat Weights</strong> to probe 12 offensive &amp; defensive scalers live in PoB2 WASM.</p>';
     }
     if ($('advisorPassivesOutput')) {
       if (cache.passives) renderPassiveNodes(cache.passives);
       else $('advisorPassivesOutput').innerHTML = '<p class="panel-note">Click <strong>Find Top 5 Nodes</strong> to scan reachable passives (1–5 pts) and safe leaf refunds.</p>';
     }
     if ($('advisorSupportsOutput')) {
-      if (cache.supports) renderSupportRanker(cache.supports);
-      else $('advisorSupportsOutput').innerHTML = '<p class="panel-note">Click <strong>Rank Support Gems</strong> to simulate every compatible PoB2 support gem on your active skill.</p>';
+      if (cache.supports_0) renderSupportRanker(cache.supports_0);
+      else $('advisorSupportsOutput').innerHTML = '<p class="panel-note">Click <strong>Rank Support Gems</strong> to simulate every compatible PoB2 support gem (sustained-safe by default; Lineage excluded unless toggled).</p>';
     }
     if ($('advisorItemOutput')) {
       if (cache.lastItemTest) renderItemTestResult(cache.lastItemTest);
@@ -698,9 +803,24 @@ Adds 15 to 30 Lightning Damage to Attacks
       if ($('advisorItemInput')) $('advisorItemInput').value = SAMPLE_TEST_RING;
       if ($('advisorItemSlotSelect')) $('advisorItemSlotSelect').value = '';
     });
+    $('toggleAdvisorPinnacle')?.addEventListener('change', (e) => {
+      pinnacleStatWeights = Boolean(e.target.checked);
+      if (activeBuildRef && !running) {
+        const wKey = pinnacleStatWeights ? 'weights_pinnacle' : 'weights_current';
+        const cached = getBuildCache(activeBuildRef)[wKey];
+        if (cached) renderStatWeights(cached);
+        else runStatWeightsTool();
+      }
+    });
     $('toggleAdvisorLineage')?.addEventListener('change', (e) => {
       showLineageInRanker = Boolean(e.target.checked);
-      const cached = activeBuildRef && getBuildCache(activeBuildRef).supports;
+      const sgIdx = Number($('advisorSupportGroupSelect')?.value || 0);
+      const cached = activeBuildRef && getBuildCache(activeBuildRef)[`supports_${sgIdx}`];
+      if (cached) renderSupportRanker(cached);
+    });
+    $('advisorSupportGroupSelect')?.addEventListener('change', () => {
+      const sgIdx = Number($('advisorSupportGroupSelect')?.value || 0);
+      const cached = activeBuildRef && getBuildCache(activeBuildRef)[`supports_${sgIdx}`];
       if (cached) renderSupportRanker(cached);
     });
   }

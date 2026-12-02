@@ -267,7 +267,7 @@
   }
 
   function runStatWeights(xmlText, options = {}) {
-    return runWasmWorkerTask({ type: 'stat_weights', xml: xmlText }, options);
+    return runWasmWorkerTask({ type: 'stat_weights', xml: xmlText, pinnacleBoss: Boolean(options.pinnacleBoss) }, options);
   }
 
   function runPassiveTopNodes(xmlText, options = {}) {

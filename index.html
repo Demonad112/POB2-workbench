@@ -305,7 +305,13 @@
                 <h3>Stat Weight &amp; Bottleneck Finder</h3>
                 <span class="panel-note">Probes standardized unit modifiers against your main skill &amp; defence pools.</span>
               </div>
-              <button type="button" class="btn btn-primary advisor-run-btn" id="btnRunStatWeights">Run Stat Weights</button>
+              <div class="advisor-inline-controls">
+                <label class="toggle-label" title="Sets Enemy to Pinnacle Boss and strips on-kill triggers for true boss scaling">
+                  <input type="checkbox" id="toggleAdvisorPinnacle" />
+                  <span>Calibrate vs. Pinnacle Boss</span>
+                </label>
+                <button type="button" class="btn btn-primary advisor-run-btn" id="btnRunStatWeights">Run Stat Weights</button>
+              </div>
             </div>
             <div id="advisorWeightsOutput"></div>
           </div>
@@ -337,9 +343,12 @@
                 <span class="panel-note">Tests every compatible PoB2 support gem on your main skill with clean rollback.</span>
               </div>
               <div class="advisor-inline-controls">
-                <label class="toggle-label">
-                  <input type="checkbox" id="toggleAdvisorLineage" checked />
-                  <span>Include Lineage Supports</span>
+                <select id="advisorSupportGroupSelect" class="studio-select" aria-label="Skill group to rank supports for">
+                  <option value="0">Main Active Skill</option>
+                </select>
+                <label class="toggle-label" title="Lineage supports are excluded by default per PoB2 Workbench rules">
+                  <input type="checkbox" id="toggleAdvisorLineage" />
+                  <span>Include Lineage</span>
                 </label>
                 <button type="button" class="btn btn-primary advisor-run-btn" id="btnRunSupportRanker">Rank Support Gems</button>
               </div>
