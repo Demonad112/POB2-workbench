@@ -83,7 +83,7 @@ if requestPath and requestPath ~= "" then
   local here = scriptDir()
   local workbench = dofile(here .. "/workbench.lua")
   local request = assert(require("dkjson").decode(readFile(requestPath)))
-  local result = workbench.run(request)
+  local result = workbench.run(request, function() return dofile(here .. "/autoconfig_engine.lua") end)
   result.pob_version = launch.versionNumber
   print("__POB2_JSON_START__")
   print(workbench.encode(result))

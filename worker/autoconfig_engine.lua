@@ -373,10 +373,10 @@ end
 
 -- Probe the build in a clean quest-only state (without mutating ConfigSet 1 permanently)
 -- so we never treat imported Config toggles as proof of intrinsic build capabilities.
-local function runCleanBaselineProbe()
+local function runCleanBaselineProbe(activeOnly)
   local ct = build.configTab
   local origId = ct.activeConfigSetId
-  local importedSet = ct.configSets[1] or ct.configSets[origId]
+  local importedSet = activeOnly and ct.configSets[origId] or ct.configSets[1] or ct.configSets[origId]
   local questInputs = collectQuestInputs(importedSet and importedSet.input)
 
   -- Create temporary probe config set
@@ -1772,7 +1772,7 @@ function M.plan(opts)
   local locks = opts.locks or {}
   local overrides = opts.overrides or {}
 
-  local ev, catalogue = runCleanBaselineProbe()
+  local ev, catalogue = runCleanBaselineProbe(opts.active_only)
   local findings = classifyMechanics(ev)
 
   local profiles = {}

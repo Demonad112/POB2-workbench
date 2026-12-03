@@ -12,7 +12,7 @@
 
   const STORAGE_KEY = 'pob2_studio_live_engine_v1';
   const HOSTED_RENDER_ENDPOINT = 'https://pob2-workbench-worker.onrender.com';
-  const WORKER_SCRIPT = 'js/pob2-wasm-worker.js';
+  const WORKER_SCRIPT = 'js/pob2-wasm-worker.js?v=parity1';
 
   let worker = null;
   let workerReady = false;
@@ -267,6 +267,10 @@
     );
   }
 
+  function runWasmParity(xml) {
+    return runWasmWorkerTask({ type: 'parity', xml });
+  }
+
   async function runWorkbench(xml, request, signal) {
     const config = getConfig();
     const endpoint = config.endpoint || HOSTED_RENDER_ENDPOINT;
@@ -408,6 +412,7 @@
     testConnection,
     computeLiveVsXmlDeltas,
     runLiveCalculation,
+    runWasmParity,
     runWorkbench,
     runStatWeights,
     runPassiveTopNodes,

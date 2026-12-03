@@ -164,6 +164,22 @@ local function configure(imported, overlay, trial)
   return tab.mainOutput
 end
 
+local function context()
+  local config = object()
+  for key, value in pairs(build.configTab.input) do
+    if type(value) ~= "table" then config[key] = scalar(value) end
+  end
+  local groups = {}
+  for index, group in ipairs(build.skillsTab.socketGroupList) do
+    if group.enabled and group.includeInFullDPS then groups[#groups + 1] = index end
+  end
+  return {
+    config_set = build.configTab.activeConfigSetId, skill_set = build.skillsTab.activeSkillSetId,
+    item_set = build.itemsTab.activeItemSetId, tree_set = build.treeTab.activeSpec,
+    main_group = build.mainSocketGroup, groups = groups, config = config,
+  }
+end
+
 local function snapshot(out)
   local rows = {}
   for _, skill in ipairs(out.SkillDPS or {}) do
@@ -182,7 +198,7 @@ local function snapshot(out)
     end
   end
   return {
-    export_stats = exportStats, stats = stats(out), minion = out.Minion and stats(out.Minion), contributions = rows,
+    context = context(), export_stats = exportStats, stats = stats(out), minion = out.Minion and stats(out.Minion), contributions = rows,
     main_group = build.mainSocketGroup,
     main_skill = main and main.activeEffect.grantedEffect.name,
     show_average = main and main.skillData and main.skillData.showAverage == true,
@@ -559,7 +575,7 @@ local function saveBuild()
   return xml
 end
 
-function M.run(request)
+function M.run(request, autoConfig)
   M.load(request.xml)
   local imported = copy(build.configTab.input)
   if request.operation == "apply" then
@@ -568,6 +584,23 @@ function M.run(request)
     return { xml = saveBuild(), name = name }
   end
   scope(request.scope)
+  if request.operation == "verify" or request.operation == "parity" then
+    local out = configure(imported)
+    return { baseline = snapshot(out) }
+  end
+  if request.operation == "evidence" then
+    local plan = autoConfig().plan({ active_only = true })
+    local profiles = object()
+    for _, profile in ipairs(plan.profiles) do
+      local decisions = object()
+      for key in pairs(reviewFields) do
+        local finding = profile.decisions[key]
+        if finding then decisions[key] = finding end
+      end
+      profiles[profile.id] = decisions
+    end
+    return { profiles = profiles, mechanics = object(plan.mechanics) }
+  end
   if request.operation == "support_options" then
     return { candidates = supportOptions(request.group, request.position) }
   end

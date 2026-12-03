@@ -303,7 +303,9 @@ def run_pob2_luajit(xml_text: str, what_if_mods: list, options=None) -> dict:
 
 
 def run_workbench(workbench: dict) -> dict:
-    cache_input = (1, WORKBENCH_POB2_COMMIT, workbench)
+    aligned = workbench["operation"] == "parity"
+    revision, directory = (POB2_COMMIT, POB2_DIR) if aligned else (WORKBENCH_POB2_COMMIT, WORKBENCH_POB2_DIR)
+    cache_input = (1, revision, workbench)
     cache_key = hashlib.sha256(
         json.dumps(cache_input, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
@@ -320,7 +322,7 @@ def run_workbench(workbench: dict) -> dict:
             request_path = os.path.join(tmpdir, "request.json")
             with open(request_path, "w", encoding="utf-8") as f:
                 json.dump(workbench, f, ensure_ascii=False)
-            src_dir = os.path.join(WORKBENCH_POB2_DIR, "src")
+            src_dir = os.path.join(directory, "src")
             env = {**os.environ, "POB2_REQUEST_PATH": request_path}
 
             proc = subprocess.run(
@@ -345,9 +347,9 @@ def run_workbench(workbench: dict) -> dict:
                 raise RuntimeError("Worker emitted an invalid calculation response.") from exc
 
             result["engine"] = "native-luajit"
-            result["pob_commit"] = WORKBENCH_POB2_COMMIT
+            result["pob_commit"] = revision
             result["contract_version"] = 1
-            if workbench["operation"] != "apply":
+            if workbench["operation"] not in ("apply", "verify"):
                 DAEMON.cache[cache_key] = result
                 if len(DAEMON.cache) > MAX_CACHE_ENTRIES:
                     DAEMON.cache.popitem(last=False)
