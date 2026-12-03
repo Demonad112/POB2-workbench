@@ -2807,3 +2807,25 @@ code {
   padding-bottom: 0.55rem;
   border-bottom: 1px solid var(--border-hairline);
 }
+
+/* Workbench ranker filter bar & color-coded percentage deltas */
+.wb-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 1rem;
+  margin-top: 0.6rem;
+}
+.wb-filter-input {
+  min-width: min(100%, 15rem);
+  min-height: 2.15rem;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--border-hairline);
+  border-radius: 5px;
+  background: var(--bg-obsidian);
+  color: var(--ink-vellum);
+  font: inherit;
+  font-size: 0.85rem;
+}
+.wb-delta-pos { color: #8ee0b2; font-weight: 600; }
+.wb-delta-neg { color: #f4a4a1; font-weight: 600; }

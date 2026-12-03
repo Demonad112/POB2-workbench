@@ -39,7 +39,7 @@
       original: build, xml: build.raw_xml, saved: build, onWorkingBuild, scenario: 'imported',
       scope: {}, manual: {}, result: null, stale: false, scan: null, history: [],
       group: null, position: null, slot: '', gearText: '', includeTarget: true,
-      rankScenario: 'boss', metric: 'FullDPS', rankings: {}, parity: null, evidence: null, swapTrace: null, message: '', error: '',
+      rankScenario: 'boss', metric: 'FullDPS', rankings: {}, rankFilter: { support: '', gear: '' }, upgradesOnly: { support: false, gear: false }, parity: null, evidence: null, swapTrace: null, message: '', error: '',
     };
     render();
   }
@@ -73,6 +73,13 @@
     $('wbCalculate').textContent = state.result ? 'Recalculate with Lua' : 'Calculate with Lua';
     $('wbUndo').hidden = !state.history.length;
     $('wbUndo').disabled = disabled;
+    if (state.history.length) {
+      const lastSwap = state.history[state.history.length - 1];
+      const shortName = String(lastSwap.name || 'swap').slice(0, 28);
+      $('wbUndo').textContent = state.history.length > 1 ? `Undo: ${shortName} (${state.history.length})` : `Undo: ${shortName}`;
+    } else {
+      $('wbUndo').textContent = 'Undo';
+    }
     $('wbCancel').hidden = !disabled;
     $('wbScan').disabled = disabled || !state.result || state.stale;
     for (const kind of ['gear', 'support']) {
@@ -312,23 +319,50 @@
     if (!ranking) return '';
     const score = (row) => row.profiles?.[state.rankScenario]?.stats[state.metric];
     const scale = state.metric === 'ManaCost' ? -1 : 1;
+    const query = String(state.rankFilter[kind] || '').trim().toLowerCase();
+    const onlyUpgrades = Boolean(state.upgradesOnly[kind]);
     const sorted = [...ranking.rows].sort((a, b) => {
       const av = score(a), bv = score(b);
       return Number.isFinite(av) && Number.isFinite(bv) ? scale * (bv - av)
         : Number.isFinite(bv) ? 1 : Number.isFinite(av) ? -1 : a.index - b.index;
     });
-    const cell = (trial) => {
+    const filtered = sorted.filter((row) => {
+      if (query) {
+        const hay = `${row.name || ''} ${row.label || ''}`.toLowerCase();
+        if (!hay.includes(query)) return false;
+      }
+      if (onlyUpgrades) {
+        const d = row.profiles?.[state.rankScenario]?.delta?.[state.metric];
+        if (!Number.isFinite(d) || scale * d <= 0) return false;
+      }
+      return true;
+    });
+    const baselines = ranking.engine?.baselines || {};
+    const cell = (trial, scenarioKey) => {
       const extras = warnings(trial.stats);
-      return `<td><strong>${fmt(trial.stats[state.metric])}</strong> <span class="wb-delta">(${signed(trial.delta[state.metric])})</span>
+      const deltaVal = trial.delta[state.metric];
+      const baseVal = baselines?.[scenarioKey]?.[state.metric];
+      const pct = Number.isFinite(deltaVal) && Number.isFinite(baseVal) && Math.abs(baseVal) > 0
+        ? ` · ${(deltaVal > 0 ? '+' : '')}${(deltaVal / Math.abs(baseVal) * 100).toFixed(1)}%`
+        : '';
+      const deltaClass = Number.isFinite(deltaVal) && deltaVal !== 0
+        ? (scale * deltaVal > 0 ? 'wb-delta wb-delta-pos' : 'wb-delta wb-delta-neg')
+        : 'wb-delta';
+      return `<td><strong>${fmt(trial.stats[state.metric])}</strong> <span class="${deltaClass}">(${signed(deltaVal)}${pct})</span>
         <small>${escape(metricChanges(trial.delta))} · Mana/use ${signed(trial.delta.ManaCost)} · Spirit ${signed(trial.delta.SpiritUnreserved)}</small>
         ${extras.length ? `<small class="wb-stale">${escape(extras.join(' · '))}</small>` : ''}</td>`;
     };
-    const rows = sorted.map((row) => `<tr>
+    const rows = filtered.map((row) => `<tr>
       <th scope="row">${escape(row.name || row.label)}<small>${escape(row.label)}</small></th>
-      ${row.profiles ? cell(row.profiles.mapping) + cell(row.profiles.boss) : `<td colspan="2">${escape(row.error)}</td>`}
+      ${row.profiles ? cell(row.profiles.mapping, 'mapping') + cell(row.profiles.boss, 'boss') : `<td colspan="2">${escape(row.error)}</td>`}
       <td>${row.profiles ? `<button type="button" class="btn btn-secondary btn-sm" data-wb-apply="${kind}" data-wb-index="${row.index}"${job || state.stale ? ' disabled' : ''}>Apply swap</button>` : ''}</td></tr>`);
-    return `<p class="panel-desc">${ranking.rows.length} of ${ranking.total} candidates tested under fixed assumptions · ${escape(provenance(ranking.engine))}</p>
-      ${table(['Candidate', 'Mapping', 'Sustained Boss', 'Working build'], rows, kind + ' swap results')}`;
+    const filterBar = `<div class="wb-filter-bar">
+      <input type="search" class="wb-filter-input" data-wb-rank-filter="${kind}" value="${escape(state.rankFilter[kind] || '')}" placeholder="Filter ${kind === 'support' ? 'supports' : 'items'} by name…" aria-label="Filter ${kind} candidates">
+      <label class="wb-check"><input type="checkbox" data-wb-upgrades-only="${kind}"${onlyUpgrades ? ' checked' : ''}> Upgrades only (${labels[state.rankScenario]})</label>
+    </div>`;
+    return `<p class="panel-desc">Showing ${filtered.length} of ${ranking.rows.length} tested (${ranking.total} total) under fixed assumptions · ${escape(provenance(ranking.engine))}</p>
+      ${filterBar}
+      ${rows.length ? table(['Candidate', 'Mapping', 'Sustained Boss', 'Working build'], rows, kind + ' swap results') : '<p class="panel-desc">No candidates match the current filter.</p>'}`;
   }
 
   function renderRankers() {
@@ -396,6 +430,12 @@
     const target = state;
     job = controller;
     state.error = '';
+    const wakeTimer = setTimeout(() => {
+      if (state === target && job === controller && state.message && !state.message.includes('Render')) {
+        state.message += ' (Worker may be waking from Render sleep — first run can take ~45s)';
+        renderStatus();
+      }
+    }, 8000);
     try {
       await task(controller.signal);
     } catch (error) {
@@ -404,6 +444,7 @@
         state.message = '';
       }
     } finally {
+      clearTimeout(wakeTimer);
       if (state === target && job === controller) {
         job = null;
         state.runningRank = null;
@@ -705,12 +746,26 @@
     state.message = 'Stopped waiting. The worker may still be finishing the request.';
     render();
   });
-  $('wbGear').addEventListener('input', (event) => {
-    if (event.target.id !== 'wbGearItems') return;
-    state.gearText = event.target.value;
-    if (state.rankings.gear) {
-      delete state.rankings.gear;
-      $('wbGearResults').replaceChildren();
+  $('codexView').addEventListener('input', (event) => {
+    if (!state) return;
+    if (event.target.id === 'wbGearItems') {
+      state.gearText = event.target.value;
+      if (state.rankings.gear) {
+        delete state.rankings.gear;
+        $('wbGearResults').replaceChildren();
+      }
+      return;
+    }
+    const kind = event.target.dataset?.wbRankFilter;
+    if (kind) {
+      const pos = event.target.selectionStart;
+      state.rankFilter[kind] = event.target.value;
+      renderRankers();
+      const restored = document.querySelector(`[data-wb-rank-filter="${kind}"]`);
+      if (restored) {
+        restored.focus();
+        if (typeof pos === 'number') restored.setSelectionRange(pos, pos);
+      }
     }
   });
   $('codexView').addEventListener('change', (event) => {
@@ -733,6 +788,10 @@
       renderReview();
       [...$('wbReview').querySelectorAll('select')].find((select) => select.dataset.wbCondition === data.wbCondition &&
         select.dataset.wbProfile === data.wbProfile)?.focus();
+    } else if (data.wbUpgradesOnly) {
+      state.upgradesOnly[data.wbUpgradesOnly] = control.checked;
+      renderRankers();
+      document.querySelector(`[data-wb-upgrades-only="${data.wbUpgradesOnly}"]`)?.focus();
     } else if (data.wbMetric || data.wbRankScenario) {
       if (data.wbMetric) state.metric = control.value;
       else state.rankScenario = control.value;
