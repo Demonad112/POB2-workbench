@@ -299,6 +299,73 @@
     );
   }
 
+
+  function getAutoConfigEndpoint() {
+    const cfg = getConfig();
+    return cfg.endpoint || HOSTED_RENDER_ENDPOINT;
+  }
+
+  async function postAutoConfig(path, body) {
+    const cfg = getConfig();
+    const ep = getAutoConfigEndpoint();
+    const res = await fetch(`${ep}${path}`, {
+      method: 'POST',
+      headers: buildHeaders(cfg.token),
+      body: JSON.stringify(body || {}),
+    });
+    const text = await res.text();
+    let json;
+    try {
+      json = JSON.parse(text);
+    } catch (_) {
+      throw new Error(`AutoConfig worker returned non-JSON response (HTTP ${res.status}).`);
+    }
+    if (!res.ok) {
+      throw new Error(json.error || `AutoConfig request failed (HTTP ${res.status}).`);
+    }
+    return json;
+  }
+
+  function runAutoConfigInspect(inputPayload) {
+    return postAutoConfig('/autoconfig/inspect', inputPayload);
+  }
+
+  function runAutoConfigPlan(inputPayload, options = {}) {
+    return postAutoConfig('/autoconfig/plan', {
+      ...inputPayload,
+      locks: options.locks || {},
+      overrides: options.overrides || {},
+    });
+  }
+
+  function runAutoConfigApply(inputPayload, options = {}) {
+    return postAutoConfig('/autoconfig/apply', {
+      ...inputPayload,
+      profile: options.profile || 'sustained_boss',
+      locks: options.locks || {},
+      overrides: options.overrides || {},
+      apply_all_profiles: options.applyAllProfiles !== false,
+    });
+  }
+
+  function runAutoConfigCompare(inputPayload, options = {}) {
+    return postAutoConfig('/autoconfig/compare', {
+      ...inputPayload,
+      profile: options.profile || 'sustained_boss',
+      locks: options.locks || {},
+      overrides: options.overrides || {},
+    });
+  }
+
+  function runAutoConfigExport(inputPayload, options = {}) {
+    return postAutoConfig('/autoconfig/export', {
+      ...inputPayload,
+      active_profile: options.activeProfile || 'sustained_boss',
+      locks: options.locks || {},
+      overrides: options.overrides || {},
+    });
+  }
+
   global.PoB2LiveEngine = {
     STORAGE_KEY,
     HOSTED_RENDER_ENDPOINT,
@@ -320,5 +387,11 @@
     runSupportRanker,
     runItemTest,
     runSuggestUpgrade,
+    getAutoConfigEndpoint,
+    runAutoConfigInspect,
+    runAutoConfigPlan,
+    runAutoConfigApply,
+    runAutoConfigCompare,
+    runAutoConfigExport,
   };
 })(typeof window !== 'undefined' ? window : globalThis);
