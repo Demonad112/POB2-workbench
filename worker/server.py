@@ -1,17 +1,34 @@
 #!/usr/bin/env python3
 """
-PoB2 Build Studio — Live Headless PoB2 Engine HTTP Worker
-Runs PathOfBuilding-PoE2 headlessly via LuaJIT on demand (keeping idle RAM ~18 MB
-well inside Render Free's 512 MB cap) with an in-memory SHA-256 LRU response cache.
+PoB2 Build Studio — Persistent Warm Headless PoB2 Engine & AutoConfig HTTP Worker
+
+Runs PathOfBuilding-PoE2 headlessly via a single persistent LuaJIT daemon
+(`headless_calc.lua --daemon`) with lock serialization, timeout recovery,
+automatic restart, and an in-memory SHA-256 LRU cache.
+
+Endpoints:
+  GET  /health
+  POST /api/calc
+  POST /autoconfig/inspect
+  POST /autoconfig/plan
+  POST /autoconfig/apply
+  POST /autoconfig/compare
+  POST /autoconfig/export
 """
 
+import base64
 from collections import OrderedDict
 import hashlib
 import json
 import os
+import re
+import select
 import subprocess
 import tempfile
 import threading
+import time
+import xml.etree.ElementTree as ET
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("PORT", "8080"))
@@ -19,65 +36,265 @@ POB2_DIR = os.environ.get("POB2_DIR", "/opt/PathOfBuilding-PoE2")
 API_TOKEN = os.environ.get("API_TOKEN", "").strip()
 ALLOWED_ORIGIN = os.environ.get("ALLOWED_ORIGIN", "*").strip()
 CALC_TIMEOUT = int(os.environ.get("CALC_TIMEOUT", "90"))
-MAX_BODY_BYTES = 1_500_000
+BOOT_TIMEOUT = int(os.environ.get("BOOT_TIMEOUT", "45"))
+MAX_BODY_BYTES = 2_000_000
 MAX_CACHE_ENTRIES = 64
 LUA_DRIVER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "headless_calc.lua")
 
-# Serialize LuaJIT runs so 512 MB instances never spawn two concurrent LuaJIT processes (prevents OOM)
-CALC_LOCK = threading.Lock()
-RESULT_CACHE = OrderedDict()
+BASE64_RE = re.compile(r"^[A-Za-z0-9_\-+/=]+$")
+
+
+class InputValidationError(ValueError):
+    """Raised when a PoB2 share code or XML payload fails strict validation."""
+
+
+def resolve_pob2_commit(pob2_dir: str) -> str:
+    """Resolve exact 40-char PathOfBuilding-PoE2 commit SHA."""
+    env_sha = os.environ.get("POB2_COMMIT", "").strip()
+    commit_file = os.path.join(pob2_dir, ".pob2_commit")
+    if os.path.isfile(commit_file):
+        try:
+            sha = open(commit_file, "r", encoding="utf-8").read().strip()
+            if sha:
+                return sha
+        except OSError:
+            pass
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", pob2_dir, "rev-parse", "HEAD"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        ).strip()
+        if out:
+            return out
+    except Exception:
+        pass
+    return env_sha or "unknown"
+
+
+def decode_pob2_code(code: str) -> str:
+    """Strictly decode a PoB2 Base64url/Base64 + zlib share code into validated PoB2 XML."""
+    raw = str(code or "").strip()
+    if not raw or len(raw) < 16:
+        raise InputValidationError("Invalid PoB2 share code: input is empty or too short.")
+    # Reject whitespace inside share code or non-Base64 characters
+    if not BASE64_RE.match(raw):
+        raise InputValidationError("Invalid PoB2 share code: contains illegal non-Base64 characters.")
+    std = raw.replace("-", "+").replace("_", "/")
+    pad = (-len(std)) % 4
+    if pad == 3:
+        raise InputValidationError("Invalid PoB2 share code: malformed Base64 length.")
+    try:
+        compressed = base64.b64decode(std + ("=" * pad), validate=True)
+    except Exception as exc:
+        raise InputValidationError(f"Invalid PoB2 share code: Base64 decode failed ({exc}).") from exc
+    try:
+        xml_bytes = zlib.decompress(compressed)
+    except Exception as exc:
+        raise InputValidationError(f"Invalid PoB2 share code: zlib decompress failed ({exc}).") from exc
+    try:
+        xml_text = xml_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise InputValidationError(f"Invalid PoB2 share code: UTF-8 decode failed ({exc}).") from exc
+    return validate_pob2_xml(xml_text)
+
+
+def validate_pob2_xml(xml_text: str) -> str:
+    """Strictly validate that xml_text is well-formed XML with a PathOfBuilding root."""
+    text = str(xml_text or "").strip()
+    if not text or "<PathOfBuilding" not in text:
+        raise InputValidationError("Missing valid PoB2 XML (expected <PathOfBuilding> or <PathOfBuilding2> root).")
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as exc:
+        raise InputValidationError(f"Malformed PoB2 XML: {exc}") from exc
+    if root.tag not in ("PathOfBuilding", "PathOfBuilding2"):
+        raise InputValidationError(f"Unexpected XML root element '{root.tag}' (expected PathOfBuilding or PathOfBuilding2).")
+    return text
+
+
+def extract_xml_from_payload(payload: dict) -> str:
+    """Accept either 'xml' (raw XML) or 'code' (PoB2 share code) with strict validation."""
+    if not isinstance(payload, dict):
+        raise InputValidationError("Request body must be a JSON object.")
+    xml_raw = payload.get("xml")
+    code_raw = payload.get("code")
+    if xml_raw is not None and str(xml_raw).strip():
+        return validate_pob2_xml(str(xml_raw))
+    if code_raw is not None and str(code_raw).strip():
+        return decode_pob2_code(str(code_raw))
+    raise InputValidationError("Provide either a valid PoB2 XML string in 'xml' or a share code in 'code'.")
+
+
+def encode_pob2_code(xml_text: str) -> str:
+    """Compress PoB2 XML with zlib and encode as Base64url, preserving '=' padding intact."""
+    compressed = zlib.compress(xml_text.encode("utf-8"), level=9)
+    return base64.urlsafe_b64encode(compressed).decode("ascii")
+
+
+class LuaJitDaemon:
+    """Manages a single warm persistent LuaJIT daemon process with lock serialization,
+    timeout recovery, and automatic crash restart."""
+
+    def __init__(self, pob2_dir: str, driver_path: str, boot_timeout: int = BOOT_TIMEOUT, calc_timeout: int = CALC_TIMEOUT):
+        self.pob2_dir = pob2_dir
+        self.driver_path = driver_path
+        self.boot_timeout = boot_timeout
+        self.calc_timeout = calc_timeout
+        self.lock = threading.Lock()
+        self.proc = None
+        self._buf = bytearray()
+        self.restarts = 0
+        self.cache = OrderedDict()
+
+    def is_alive(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def _kill_locked(self):
+        self._buf.clear()
+        if self.proc is not None:
+            for stream in (self.proc.stdin, self.proc.stdout):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
+            try:
+                self.proc.kill()
+                self.proc.wait(timeout=3)
+            except Exception:
+                pass
+            self.proc = None
+
+    def _read_line_with_timeout(self, timeout_sec: float) -> str:
+        deadline = time.monotonic() + timeout_sec
+        fd = self.proc.stdout.fileno()
+        while True:
+            nl = self._buf.find(b"\n")
+            if nl != -1:
+                line_bytes = bytes(self._buf[: nl + 1])
+                del self._buf[: nl + 1]
+                return line_bytes.decode("utf-8", errors="replace")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(cmd="luajit --daemon", timeout=timeout_sec)
+            ready, _, _ = select.select([fd], [], [], min(remaining, 0.5))
+            if ready:
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    raise BrokenPipeError("LuaJIT daemon exited unexpectedly (EOF).")
+                self._buf.extend(chunk)
+            elif self.proc.poll() is not None:
+                raise BrokenPipeError(f"LuaJIT daemon crashed with exit code {self.proc.returncode}.")
+
+    def _start_locked(self):
+        self._kill_locked()
+        src_dir = os.path.join(self.pob2_dir, "src")
+        if not os.path.isdir(src_dir):
+            raise RuntimeError(f"PoB2 src directory not found: {src_dir}")
+        self.proc = subprocess.Popen(
+            ["luajit", self.driver_path, "--daemon"],
+            cwd=src_dir,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            bufsize=0,
+        )
+        deadline = time.monotonic() + self.boot_timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self._kill_locked()
+                raise RuntimeError(f"LuaJIT daemon failed to become ready within {self.boot_timeout}s.")
+            line = self._read_line_with_timeout(remaining)
+            if "__POB2_READY__" in line:
+                return
+
+    def _send_locked(self, req_obj: dict) -> dict:
+        if not self.is_alive():
+            self._start_locked()
+        payload_line = (json.dumps(req_obj, separators=(",", ":")) + "\n").encode("utf-8")
+        self.proc.stdin.write(payload_line)
+        self.proc.stdin.flush()
+
+        deadline = time.monotonic() + self.calc_timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self._kill_locked()
+                self.restarts += 1
+                raise subprocess.TimeoutExpired(cmd="luajit --daemon", timeout=self.calc_timeout)
+            line = self._read_line_with_timeout(remaining)
+            if line.startswith("__POB2_RESULT__"):
+                return json.loads(line[len("__POB2_RESULT__"):].strip())
+            if line.startswith("__POB2_ERROR__"):
+                raise RuntimeError(line[len("__POB2_ERROR__"):].strip())
+
+    def request(self, op: str, xml_text: str, extra: dict = None, what_if_mods: list = None, cacheable: bool = True) -> dict:
+        extra = extra or {}
+        clean_mods = [str(m).strip() for m in (what_if_mods or []) if str(m).strip()]
+        cache_material = json.dumps(
+            {"op": op, "xml": xml_text, "extra": extra, "mods": clean_mods},
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        cache_key = hashlib.sha256(cache_material.encode("utf-8")).hexdigest()
+
+        with self.lock:
+            if cacheable and cache_key in self.cache:
+                self.cache.move_to_end(cache_key)
+                return self.cache[cache_key]
+
+            with tempfile.TemporaryDirectory(prefix="pob2_daemon_") as tmpdir:
+                xml_path = os.path.join(tmpdir, "build.xml")
+                with open(xml_path, "w", encoding="utf-8") as f:
+                    f.write(xml_text)
+
+                req_obj = {"op": op, "xml_path": xml_path}
+                req_obj.update(extra)
+
+                if op == "calc":
+                    mods_path = os.path.join(tmpdir, "what_if.txt")
+                    with open(mods_path, "w", encoding="utf-8") as f:
+                        f.write("\n".join(clean_mods))
+                    req_obj["what_if_path"] = mods_path
+
+                last_err = None
+                for attempt in range(2):
+                    try:
+                        result = self._send_locked(req_obj)
+                        if cacheable:
+                            self.cache[cache_key] = result
+                            if len(self.cache) > MAX_CACHE_ENTRIES:
+                                self.cache.popitem(last=False)
+                        return result
+                    except subprocess.TimeoutExpired:
+                        raise
+                    except (BrokenPipeError, OSError) as exc:
+                        last_err = exc
+                        self._kill_locked()
+                        self.restarts += 1
+                        if attempt == 0:
+                            continue
+                        raise RuntimeError(f"LuaJIT daemon failed after restart: {exc}") from exc
+                raise RuntimeError(f"LuaJIT daemon failed: {last_err}")
+
+    def shutdown(self):
+        with self.lock:
+            self._kill_locked()
+
+
+POB2_COMMIT = resolve_pob2_commit(POB2_DIR)
+DAEMON = LuaJitDaemon(POB2_DIR, LUA_DRIVER, BOOT_TIMEOUT, CALC_TIMEOUT)
 
 
 def run_pob2_luajit(xml_text: str, what_if_mods: list, options=None) -> dict:
+    """Backward-compatible entry point for /api/calc (supports legacy what_if_mods and opt-in native analysis)."""
     options = options or {}
-    clean_mods = [str(m).strip() for m in (what_if_mods or []) if str(m).strip()]
-    cache_key = hashlib.sha256((json.dumps([xml_text, clean_mods, options], sort_keys=True)).encode("utf-8")).hexdigest()
-
-    with CALC_LOCK:
-        if cache_key in RESULT_CACHE:
-            RESULT_CACHE.move_to_end(cache_key)
-            return RESULT_CACHE[cache_key]
-
-        with tempfile.TemporaryDirectory(prefix="pob2_calc_") as tmpdir:
-            xml_path = os.path.join(tmpdir, "build.xml")
-            mods_path = os.path.join(tmpdir, "what_if.txt")
-            with open(xml_path, "w", encoding="utf-8") as f:
-                f.write(xml_text)
-            with open(mods_path, "w", encoding="utf-8") as f:
-                f.write("\n".join(clean_mods))
-
-            src_dir = os.path.join(POB2_DIR, "src")
-            env = os.environ.copy()
-            env["POB2_XML_PATH"] = xml_path
-            env["POB2_WHAT_IF_PATH"] = mods_path
-            if options.get("analysis"):
-                options_path = os.path.join(tmpdir, "options.json")
-                with open(options_path, "w", encoding="utf-8") as f:
-                    json.dump(options, f)
-                env["POB2_ANALYSIS_PATH"] = options_path
-
-            proc = subprocess.run(
-                ["luajit", LUA_DRIVER],
-                cwd=src_dir,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=CALC_TIMEOUT,
-            )
-            if proc.returncode != 0:
-                raise RuntimeError(f"LuaJIT exited {proc.returncode}: {(proc.stderr or proc.stdout)[-400:]}")
-
-            marker = "__POB2_JSON_START__"
-            out = proc.stdout or ""
-            idx = out.rfind(marker)
-            if idx == -1:
-                raise RuntimeError("Worker did not emit JSON payload marker.")
-            result = json.loads(out[idx + len(marker):].strip())
-
-            RESULT_CACHE[cache_key] = result
-            if len(RESULT_CACHE) > MAX_CACHE_ENTRIES:
-                RESULT_CACHE.popitem(last=False)
-            return result
+    if options.get("analysis"):
+        return DAEMON.request("native_analysis", xml_text, extra={"options": options})
+    return DAEMON.request("calc", xml_text, what_if_mods=what_if_mods)
 
 
 def analysis_options(p):
@@ -107,6 +324,10 @@ def analysis_options(p):
 
 
 class WorkerHandler(BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        # Structured minimal server logs
+        print(f"[worker] {self.address_string()} - {format % args}", flush=True)
+
     def _send_cors_headers(self):
         self.send_header("Access-Control-Allow-Origin", ALLOWED_ORIGIN)
         self.send_header("Access-Control-Allow-Methods", "GET, POST, HEAD, OPTIONS")
@@ -126,6 +347,19 @@ class WorkerHandler(BaseHTTPRequestHandler):
             return True
         return self.headers.get("Authorization", "") == f"Bearer {API_TOKEN}"
 
+    def _read_json_body(self) -> dict:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            raise InputValidationError("Invalid Content-Length header.")
+        if length <= 0 or length > MAX_BODY_BYTES:
+            raise ValueError(f"PAYLOAD_TOO_LARGE:{length}")
+        raw = self.rfile.read(length).decode("utf-8")
+        try:
+            return json.loads(raw)
+        except Exception as exc:
+            raise InputValidationError(f"Invalid JSON body: {exc}") from exc
+
     def do_OPTIONS(self):
         self.send_response(204)
         self._send_cors_headers()
@@ -137,19 +371,40 @@ class WorkerHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
-        if self.path.rstrip("/") == "/health":
+        path = self.path.split("?", 1)[0].rstrip("/")
+        if path == "/health":
             self._send_json(200, {
                 "status": "ok",
                 "engine": "PathOfBuilding-PoE2",
+                "pob2_commit": POB2_COMMIT,
+                "pob2_commit_short": POB2_COMMIT[:7] if POB2_COMMIT != "unknown" else "unknown",
                 "pob2_src_present": os.path.isdir(os.path.join(POB2_DIR, "src")),
-                "cached_builds": len(RESULT_CACHE),
+                "daemon_alive": DAEMON.is_alive(),
+                "daemon_restarts": DAEMON.restarts,
+                "cached_builds": len(DAEMON.cache),
                 "analysis_schema": 2,
+                "autoconfig_endpoints": [
+                    "/autoconfig/inspect",
+                    "/autoconfig/plan",
+                    "/autoconfig/apply",
+                    "/autoconfig/compare",
+                    "/autoconfig/export",
+                ],
             })
             return
         self._send_json(404, {"error": "Not found"})
 
     def do_POST(self):
-        if self.path.rstrip("/") != "/api/calc":
+        path = self.path.split("?", 1)[0].rstrip("/")
+        valid_paths = {
+            "/api/calc",
+            "/autoconfig/inspect",
+            "/autoconfig/plan",
+            "/autoconfig/apply",
+            "/autoconfig/compare",
+            "/autoconfig/export",
+        }
+        if path not in valid_paths:
             self._send_json(404, {"error": "Not found"})
             return
         if not self._check_auth():
@@ -157,35 +412,71 @@ class WorkerHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            length = int(self.headers.get("Content-Length", "0"))
-        except ValueError:
-            self._send_json(400, {"error": "Invalid Content-Length"})
-            return
-
-        if length <= 0 or length > MAX_BODY_BYTES:
-            self._send_json(413, {"error": f"Payload size must be between 1 and {MAX_BODY_BYTES} bytes."})
-            return
-
-        try:
-            payload = json.loads(self.rfile.read(length).decode("utf-8"))
-        except Exception as exc:
-            self._send_json(400, {"error": f"Invalid JSON body: {exc}"})
-            return
-
-        xml_text = str(payload.get("xml", "")).strip()
-        if not xml_text or "<PathOfBuilding" not in xml_text:
-            self._send_json(400, {"error": "Missing valid PoB2 XML in 'xml' field."})
-            return
-
-        what_if_mods = payload.get("what_if_mods") or []
-        try:
-            options = analysis_options(payload)
-        except ValueError as exc:
+            payload = self._read_json_body()
+        except InputValidationError as exc:
             self._send_json(400, {"error": str(exc)})
             return
+        except ValueError as exc:
+            if str(exc).startswith("PAYLOAD_TOO_LARGE:"):
+                self._send_json(413, {"error": f"Payload size must be between 1 and {MAX_BODY_BYTES} bytes."})
+                return
+            self._send_json(400, {"error": str(exc)})
+            return
+
         try:
-            result = run_pob2_luajit(xml_text, what_if_mods, options)
-            self._send_json(200, result)
+            xml_text = extract_xml_from_payload(payload)
+        except InputValidationError as exc:
+            self._send_json(400, {"error": str(exc)})
+            return
+
+        try:
+            if path == "/api/calc":
+                what_if_mods = payload.get("what_if_mods") or []
+                try:
+                    options = analysis_options(payload)
+                except ValueError as exc:
+                    self._send_json(400, {"error": str(exc)})
+                    return
+                result = run_pob2_luajit(xml_text, what_if_mods, options)
+                self._send_json(200, result)
+                return
+
+            locks = payload.get("locks") if isinstance(payload.get("locks"), dict) else {}
+            overrides = payload.get("overrides") if isinstance(payload.get("overrides"), dict) else {}
+
+            if path == "/autoconfig/inspect":
+                result = DAEMON.request("autoconfig_inspect", xml_text)
+                self._send_json(200, result)
+            elif path == "/autoconfig/plan":
+                result = DAEMON.request("autoconfig_plan", xml_text, extra={"locks": locks, "overrides": overrides})
+                self._send_json(200, result)
+            elif path == "/autoconfig/apply":
+                extra = {
+                    "profile": str(payload.get("profile") or "sustained_boss"),
+                    "locks": locks,
+                    "overrides": overrides,
+                    "apply_all_profiles": bool(payload.get("apply_all_profiles", True)),
+                }
+                result = DAEMON.request("autoconfig_apply", xml_text, extra=extra)
+                self._send_json(200, result)
+            elif path == "/autoconfig/compare":
+                extra = {
+                    "profile": str(payload.get("profile") or "sustained_boss"),
+                    "locks": locks,
+                    "overrides": overrides,
+                }
+                result = DAEMON.request("autoconfig_compare", xml_text, extra=extra)
+                self._send_json(200, result)
+            elif path == "/autoconfig/export":
+                extra = {
+                    "active_profile": str(payload.get("active_profile") or "sustained_boss"),
+                    "locks": locks,
+                    "overrides": overrides,
+                }
+                result = DAEMON.request("autoconfig_export", xml_text, extra=extra)
+                exported_xml = result.get("xml", "")
+                result["share_code"] = encode_pob2_code(exported_xml)
+                self._send_json(200, result)
         except subprocess.TimeoutExpired:
             self._send_json(504, {"error": f"PoB2 calculation timed out after {CALC_TIMEOUT}s."})
         except Exception as exc:
@@ -194,5 +485,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     server = ThreadingHTTPServer(("0.0.0.0", PORT), WorkerHandler)
-    print(f"PoB2 Live Engine Worker listening on 0.0.0.0:{PORT}", flush=True)
-    server.serve_forever()
+    print(f"PoB2 Live Engine & AutoConfig Worker listening on 0.0.0.0:{PORT} (commit {POB2_COMMIT[:7]})", flush=True)
+    try:
+        server.serve_forever()
+    finally:
+        DAEMON.shutdown()
