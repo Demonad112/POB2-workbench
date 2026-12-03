@@ -90,7 +90,17 @@ if requestPath and requestPath ~= "" then
   return
 end
 
-dofile("HeadlessWrapper.lua")
+do
+  local gc = collectgarbage
+  collectgarbage = function(action, value)
+    if action == "setpause" then return gc(action, math.min(value, 130)) end
+    return gc(action, value)
+  end
+  gc("setpause", 130)
+  gc("setstepmul", 250)
+  dofile("HeadlessWrapper.lua")
+  collectgarbage = gc
+end
 
 local zlib = require("zlib")
 if not Inflate then
@@ -162,7 +172,7 @@ local function collectDefences(out)
   }
 end
 
-local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff)
+local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff, includeGroups)
   loadXml(xmlPath)
 
   local out = build.calcsTab.mainOutput or {}
@@ -170,9 +180,10 @@ local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff)
   local baseEhp = numOrZero(out.TotalEHP)
 
   local groups = {}
-  local socketGroups = build.skillsTab.socketGroupList or {}
-  local calcFunc = build.calcsTab:GetMiscCalculator()
-  for idx, sg in ipairs(socketGroups) do
+  if includeGroups ~= false then
+    local socketGroups = build.skillsTab.socketGroupList or {}
+    local calcFunc = build.calcsTab:GetMiscCalculator()
+    for idx, sg in ipairs(socketGroups) do
     if sg.enabled ~= false and sg.displaySkillList and #sg.displaySkillList > 0 then
       local oldActive = sg.mainActiveSkill
       for aIdx, active in ipairs(sg.displaySkillList) do
@@ -193,6 +204,7 @@ local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff)
         }
       end
       sg.mainActiveSkill = oldActive
+    end
     end
   end
 
@@ -275,7 +287,7 @@ end
 local function handleJsonRequest(req)
   local op = req.op or "calc"
   if op == "calc" then
-    return evaluateBuild(req.xml_path, req.what_if_path, req.include_flasks_off == true)
+    return evaluateBuild(req.xml_path, req.what_if_path, req.include_flasks_off == true, req.include_groups ~= false)
   elseif op == "native_analysis" then
     return nativeAnalysis.run(readFile(req.xml_path), req.options or {})
   elseif op == "workbench" then

@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Self-contained offline unit tests for worker/server.py and worker/workbench_request.py."""
+
+import json
+import sys
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import server
+import workbench_request
+
+
+SAMPLE_XML = (
+    '<?xml version="1.0" encoding="UTF-8"?>'
+    '<PathOfBuilding2><Build level="92" className="Monk"/><Skills/><Items/><Config/></PathOfBuilding2>'
+)
+
+
+class TestEncodingAndValidation(unittest.TestCase):
+    def test_encode_decode_roundtrip_preserves_xml(self):
+        code = server.encode_pob2_code(SAMPLE_XML)
+        decoded = server.decode_pob2_code(code)
+        self.assertEqual(decoded, SAMPLE_XML)
+
+    def test_decode_rejects_short_or_illegal_code(self):
+        with self.assertRaises(server.InputValidationError):
+            server.decode_pob2_code("abc")
+        with self.assertRaises(server.InputValidationError):
+            server.decode_pob2_code("not valid base64 with spaces!!")
+
+    def test_validate_xml_rejects_wrong_root(self):
+        with self.assertRaises(server.InputValidationError):
+            server.validate_pob2_xml("<NotPoB/>")
+        with self.assertRaises(server.InputValidationError):
+            server.validate_pob2_xml("<PathOfBuilding2><Unclosed>")
+
+    def test_extract_xml_from_payload_accepts_xml_or_code(self):
+        code = server.encode_pob2_code(SAMPLE_XML)
+        self.assertEqual(server.extract_xml_from_payload({"xml": SAMPLE_XML}), SAMPLE_XML)
+        self.assertEqual(server.extract_xml_from_payload({"code": code}), SAMPLE_XML)
+        with self.assertRaises(server.InputValidationError):
+            server.extract_xml_from_payload({})
+
+
+class TestWorkbenchRequestValidation(unittest.TestCase):
+    def test_valid_review_and_compare_requests(self):
+        req = {
+            "xml": SAMPLE_XML,
+            "operation": "review",
+            "scope": {"1": True, "15": False},
+            "manual": {"boss": {"enemyIsBoss": "Pinnacle", "conditionCritRecently": True}},
+        }
+        self.assertEqual(workbench_request.validate(req)["operation"], "review")
+
+        compare_req = {
+            "xml": SAMPLE_XML,
+            "operation": "compare",
+            "profiles": {
+                "mapping": {"enemyIsBoss": "None"},
+                "boss": {"enemyIsBoss": "Pinnacle"},
+            },
+            "candidates": [
+                {"kind": "gear", "slot": "Helmet", "target": True},
+                {"kind": "gear", "slot": "Helmet", "raw": "Rarity: RARE\nTest Helm"},
+            ],
+        }
+        self.assertEqual(workbench_request.validate(compare_req)["operation"], "compare")
+
+    def test_rejects_invalid_operation_or_mixed_slots(self):
+        with self.assertRaises(ValueError):
+            workbench_request.validate({"xml": SAMPLE_XML, "operation": "unknown_op"})
+        with self.assertRaises(ValueError):
+            workbench_request.validate({
+                "xml": SAMPLE_XML,
+                "operation": "compare",
+                "profiles": {"mapping": {}, "boss": {}},
+                "candidates": [
+                    {"kind": "gear", "slot": "Helmet", "target": True},
+                    {"kind": "gear", "slot": "Ring 1", "target": True},
+                ],
+            })
+
+
+class TestAnalysisOptions(unittest.TestCase):
+    def test_defaults_and_validation(self):
+        self.assertEqual(server.analysis_options({}), {})
+        opts = server.analysis_options({"analysis": True, "include_groups": True, "trials": 5})
+        self.assertTrue(opts["analysis"])
+        self.assertTrue(opts["include_groups"])
+        self.assertEqual(opts["trials"], 5)
+        with self.assertRaises(ValueError):
+            server.analysis_options({"analysis": True, "trials": 99})
+        with self.assertRaises(ValueError):
+            server.analysis_options({"analysis": True, "what_if_mods": ["+10 to Life"]})
+
+
+class TestDaemonLockingAndCache(unittest.TestCase):
+    def test_shared_rlock_prevents_deadlock_between_two_daemons(self):
+        shared_lock = threading.RLock()
+        events = []
+
+        d1 = None
+        d2 = None
+        d1 = server.LuaJitDaemon("/tmp/d1", "/tmp/driver.lua", on_before_start=lambda: d2.shutdown(), runtime_lock=shared_lock)
+        d2 = server.LuaJitDaemon("/tmp/d2", "/tmp/driver.lua", on_before_start=lambda: d1.shutdown(), runtime_lock=shared_lock)
+
+        def fake_send_factory(daemon, label):
+            def _send(req_obj):
+                if daemon.on_before_start:
+                    daemon.on_before_start()
+                time.sleep(0.01)
+                events.append(label)
+                return {"ok": True, "label": label}
+            return _send
+
+        d1._send_locked = fake_send_factory(d1, "d1")
+        d2._send_locked = fake_send_factory(d2, "d2")
+
+        errors = []
+        def worker(daemon, idx):
+            try:
+                res = daemon.request("calc", SAMPLE_XML, extra={"i": idx})
+                self.assertTrue(res["ok"])
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(target=worker, args=(d1 if i % 2 == 0 else d2, i))
+            for i in range(12)
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5)
+            self.assertFalse(t.is_alive(), "Deadlock detected between DAEMON and WORKBENCH_DAEMON")
+        self.assertEqual(errors, [])
+        self.assertEqual(len(events), 12)
+
+    def test_cache_hit_and_miss_counters(self):
+        d = server.LuaJitDaemon("/tmp/d", "/tmp/driver.lua")
+        calls = {"n": 0}
+        def fake_send(req_obj):
+            calls["n"] += 1
+            return {"groups": [], "defences_live": {"TotalEHP": 1000}}
+        d._send_locked = fake_send
+
+        r1 = d.request("calc", SAMPLE_XML)
+        r2 = d.request("calc", SAMPLE_XML)
+        self.assertEqual(r1, r2)
+        self.assertEqual(calls["n"], 1)
+        self.assertEqual(d.cache_misses, 1)
+        self.assertEqual(d.cache_hits, 1)
+
+
+class TestHttpEndpoints(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.WorkerHandler)
+        cls.port = cls.httpd.server_address[1]
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+
+    def _url(self, path):
+        return f"http://127.0.0.1:{self.port}{path}"
+
+    def test_health_endpoint_telemetry(self):
+        with urllib.request.urlopen(self._url("/health"), timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            data = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(data["status"], "ok")
+        self.assertIn("cache_hits", data)
+        self.assertIn("cache_misses", data)
+        self.assertIn("uptime_sec", data)
+        self.assertIn("workbench_daemon_alive", data)
+        self.assertIn("workbench_daemon_restarts", data)
+
+    def test_unknown_route_returns_404(self):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(self._url("/nope"), timeout=5)
+        self.assertEqual(ctx.exception.code, 404)
+
+    def test_calc_forwards_include_groups_and_flasks_off(self):
+        captured = {}
+        def fake_run(xml_text, what_if_mods, options=None):
+            captured["options"] = options
+            captured["mods"] = what_if_mods
+            return {"groups": [], "defences_live": {}, "flasks_off_defences": {}, "what_if_results": []}
+
+        with mock.patch.object(server, "run_pob2_luajit", side_effect=fake_run):
+            payload = json.dumps({
+                "xml": SAMPLE_XML,
+                "include_groups": False,
+                "include_flasks_off": True,
+                "what_if_mods": ["+20% to Chaos Resistance"],
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                self._url("/api/calc"),
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+        self.assertEqual(captured["options"], {"include_flasks_off": True, "include_groups": False})
+        self.assertEqual(captured["mods"], ["+20% to Chaos Resistance"])
+
+
+if __name__ == "__main__":
+    unittest.main()
