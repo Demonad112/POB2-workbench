@@ -62,6 +62,8 @@ def rewrite_continue_statements(text: str) -> str:
 
 
 def transpile(text: str) -> str:
+    # Pluto source markers are rejected by standard LuaJIT.
+    text = re.sub(r"\A#@", "--#@", text)
     text = re.sub(
         r'\|([^|\n]*)\|\s*->\s*([^\n}]+)',
         lambda m: f"function({m.group(1).strip()}) return {m.group(2).strip()} end",

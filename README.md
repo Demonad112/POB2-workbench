@@ -1,6 +1,6 @@
 # PoB2 Build Studio (PoB2 Workbench)
 
-A dark-fantasy, 100% client-side **Path of Building 2 (PoB2)** Build Codex, In-Browser WebAssembly Calculation Engine, Side-by-Side Diff Studio, Boss Readiness Matrix, Progression Timeline, and Build Card Exporter hosted on GitHub Pages.
+A **Path of Building 2 (PoB2)** Build Codex with local import and inspection, a browser WebAssembly engine, and a native LuaJIT worker for combat profiles and swap comparisons.
 
 **Live Site:** `https://demonad112.github.io/POB2-workbench/`
 
@@ -18,6 +18,17 @@ A dark-fantasy, 100% client-side **Path of Building 2 (PoB2)** Build Codex, In-B
 - **Multi-Snapshot Progression Timeline:** Track 2–6 character milestones (e.g., Act 6 -> Early Maps -> T15 Farm -> Pinnacle Bossing) with multi-series Chart.js curves (Full DPS, Total EHP, Life + ES, Chaos Res) and biggest-jump table highlights.
 - **Discord / Reddit Build Card PNG Exporter:** Render and download a crisp **1200×675** dark-fantasy obsidian-and-brass summary card directly from an HTML5 Canvas.
 - **Mapping vs. Bossing Support Gem Optimizer:** Toggle between Mapping and Bossing modes (with optional Lineage supports) while enforcing sustained-vs-finisher mechanics (`Culmination` and `Rageforged` reserved for one-use payoff skills).
+
+## Full DPS, combat profiles, and swap comparisons
+
+1. Import a PoB2 share code or XML. **As Imported** shows the saved values and Full DPS contributions. The original build is retained for the session.
+2. Choose **Calculate with Lua**. This sends decoded build XML to the configured native worker or the hosted Render worker. **Full DPS & Config** shows the Lua baseline, Mapping and Sustained Boss, and the reason and measured effect for each reviewed setting. Borderline conditions start off. Changes to a profile or Full DPS selection require recalculation.
+3. In **Skills & Optimizer**, pick a group and a support to replace. In **Gear Workbench**, pick a slot and paste item tooltips separated by a line containing `===`. You can include a hypothetical top-roll target for a suitable rare. Compare both profiles side by side and rank by Full DPS, a defensive metric, Mana cost, or unreserved Spirit.
+4. Apply a candidate to the working build, undo it, or use **Save Snapshot** to copy the current PoB2 code or download text, native XML, or Markdown. Fresh snapshots carry the native saved stats. If settings changed since the last run, PoB recalculates those stats on import.
+
+The native API is `POST /api/workbench`. Worker `/health` reports the supported operations and the Workbench data commit as `workbench_pob2_commit`. Workbench uses PoB2 v0.23.1, commit `7d6f530`, to match the Disco fixture corpus. The existing AutoConfig Intelligence lab uses the browser manifest pin. Browser WASM uses its own data manifest and powers the existing advisor tools. The new comparisons receive native Lua results.
+
+Configuration Review covers the encounter type, recent critical hits and self-used skill conditions, imported on-kill assumptions for bosses, and Profane Ground. A Pinnacle boss profile assumes no adds. The recent-crit rule estimates one eligible critical roll per use over four seconds and enables the flag at 90% estimated uptime. Other imported conditions remain in effect. Gear targets use recorded or unambiguous native affix ranges and skip ambiguous hybrids and modified rolls. Full DPS is a theoretical sum of included skills. Support replacements keep the same configuration and Full DPS scope across both scenarios.
 
 ## How the In-Browser WASM Engine Works
 
@@ -49,12 +60,17 @@ Automatic deployment is configured in `.github/workflows/pages.yml` on every pus
 2. In GitHub, open **Settings -> Pages** and ensure **Source** is set to **GitHub Actions**.
 3. The live static app publishes to `https://demonad112.github.io/POB2-workbench/`.
 
-## Optional: External Self-Hosted LuaJIT Worker (`worker/`)
+## Self-hosting the native LuaJIT worker (`worker/`)
 
-In-Browser WASM is the zero-config default. Power users who prefer a dedicated native LuaJIT backend can still deploy `worker/` (Docker, Fly.io, or Render) and configure its URL under **Live Engine -> Advanced: Optional External HTTP Worker Override**.
+Set your worker URL under **Live Engine → Advanced** to use a self-hosted worker for **Calculate with Lua**. Static inspection and the existing browser tools can run locally.
 
 ```bash
 cd worker
 docker build -t pob2-live-worker .
 docker run -p 8080:8080 -e ALLOWED_ORIGIN="https://demonad112.github.io" pob2-live-worker
+```
+With the native worker running, verify the configuration, scope, replacement trials and saved XML against the Disco fixtures:
+
+```bash
+python3 worker/test_workbench.py /path/to/disco-pob-calc/fixtures/corpus --endpoint http://127.0.0.1:8080
 ```

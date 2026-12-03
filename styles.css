@@ -2596,3 +2596,172 @@ code {
 .ac-conf-high { color: #6ce0a8; }
 .ac-conf-medium { color: #f0cf7b; }
 .ac-conf-low { color: var(--ink-muted); }
+
+/* Full DPS, Configuration Review and swap rankings */
+.topbar-controls[hidden] { display: none; }
+.wb-rank-progress:not(:empty) { margin-top: .65rem; }
+.wb-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .55rem .75rem;
+  margin: 0 0 1.35rem;
+  padding: .75rem .9rem;
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  background: var(--surface-iron);
+}
+
+.wb-toolbar label,
+.wb-fields label,
+.wb-item-label {
+  font-size: .85rem;
+  font-weight: 600;
+}
+
+.wb-status,
+.wb-error {
+  flex-basis: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: .85rem;
+}
+
+.wb-status { color: var(--ink-muted); }
+.wb-error { color: #f18580; }
+.wb-stale { color: var(--signal-warn); }
+
+.wb-toolbar select,
+.wb-panel select,
+.wb-panel textarea {
+  max-width: 100%;
+  min-height: 2.35rem;
+  padding: .45rem .6rem;
+  border: 1px solid var(--border-hairline);
+  border-radius: 5px;
+  background: var(--bg-obsidian);
+  color: var(--ink-vellum);
+  color-scheme: dark;
+  font: inherit;
+}
+
+.wb-toolbar select,
+.wb-panel select { font-size: .875rem; }
+
+.wb-panel {
+  margin-bottom: 1.5rem;
+  padding: 1.15rem;
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  background: var(--surface-iron);
+}
+
+.wb-panel h2,
+.wb-snapshot h2 {
+  font-family: var(--font-display);
+  font-size: 1.18rem;
+  margin: 0 0 .45rem;
+}
+
+.wb-panel h3 { margin: 0 0 .3rem; font-size: 1rem; }
+
+.wb-dps-summary {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 1rem 0;
+  gap: .6rem 1.5rem;
+}
+
+.wb-dps-summary div { display: grid; }
+.wb-dps-summary strong {
+  font-size: 1.35rem;
+  font-variant-numeric: tabular-nums;
+}
+.wb-dps-summary span { color: var(--ink-muted); font-size: .85rem; }
+
+.wb-table-wrap {
+  overflow: auto;
+  max-height: 32rem;
+  margin-top: .75rem;
+  border: 1px solid var(--border-hairline);
+  border-radius: 5px;
+}
+
+.wb-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+  font-size: .86rem;
+  font-variant-numeric: tabular-nums;
+}
+.wb-table th,
+.wb-table td {
+  border-bottom: 1px solid var(--border-hairline);
+  padding: .45rem .65rem;
+  text-align: left;
+  vertical-align: top;
+}
+.wb-table tr:last-child > * { border-bottom: 0; }
+.wb-table thead th {
+  position: sticky;
+  top: 0;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--surface-raised);
+  color: var(--ink-muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.wb-table tbody th { font-weight: 600; }
+.wb-table td { min-width: 6rem; }
+.wb-table small {
+  display: block;
+  margin-top: .22rem;
+  color: var(--ink-muted);
+}
+.wb-table small.wb-stale { color: var(--signal-warn); }
+.wb-table button { white-space: nowrap; }
+
+.wb-panel details { margin-top: .9rem; }
+.wb-panel summary { cursor: pointer; font-weight: 600; }
+.wb-scope-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: .4rem 1rem;
+  margin-top: .65rem;
+}
+.wb-check { display: flex; align-items: baseline; gap: .5rem; font-size: .9rem; }
+.wb-check input { flex-shrink: 0; accent-color: var(--accent-gold); }
+.wb-check small { color: var(--ink-muted); }
+.wb-review-profile + .wb-review-profile { margin-top: 1.25rem; }
+.wb-review-profile td:nth-last-child(-n+2) { min-width: 13rem; }
+.wb-fields,
+.wb-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .65rem;
+  margin-top: .75rem;
+}
+.wb-fields label { display: grid; min-width: 10rem; gap: .2rem; }
+.wb-panel .wb-item-label { display: block; margin-top: .7rem; }
+.wb-panel textarea { display: block; width: 100%; margin: .25rem 0 .6rem; resize: vertical; }
+.wb-panel textarea::placeholder { color: var(--ink-muted); }
+.wb-snapshot {
+  max-width: min(36rem, calc(100% - 2rem));
+  padding: 1.2rem;
+  color: var(--ink-vellum);
+  background: var(--surface-iron);
+  border: 1px solid var(--border-brass);
+  border-radius: 8px;
+}
+.wb-snapshot::backdrop { background: rgba(0, 0, 0, .7); }
+.wb-snapshot-head { display: flex; align-items: baseline; justify-content: space-between; gap: .7rem; }
+#wbSnapshotStatus { font-size: .85rem; margin-bottom: 0; }
+#wbSnapshotStatus:empty { display: none; }
+
+@media (max-width: 600px) {
+  .wb-panel { padding: .8rem; }
+  .wb-toolbar { padding: .65rem; align-items: end; }
+  .wb-toolbar label { align-self: center; }
+  .wb-fields label { flex: 1 0 min(100%, 10rem); }
+  .wb-table-wrap { max-height: 27rem; }
+}

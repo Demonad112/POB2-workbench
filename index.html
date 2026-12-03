@@ -17,11 +17,12 @@
   <script defer src="js/pob2-boss-matrix.js"></script>
   <script defer src="js/pob2-timeline.js"></script>
   <script defer src="js/pob2-card-export.js"></script>
-  <script defer src="js/live-engine.js?v=20261202b"></script>
+  <script defer src="js/live-engine.js?v=20261203"></script>
   <script defer src="js/progression-advisor.js"></script>
   <script defer src="js/autoconfig-ui.js"></script>
   <script defer src="js/sample-build.js"></script>
-  <script defer src="js/app.js?v=20261202b"></script>
+  <script defer src="js/workbench.js"></script>
+  <script defer src="js/app.js?v=20261203"></script>
 </head>
 <body>
   <header class="topbar">
@@ -155,6 +156,7 @@
       <!-- Navigation Tabs -->
       <nav class="codex-tabs" role="tablist" aria-label="Build Codex sections">
         <button type="button" role="tab" class="tab-btn is-active" data-tab="overview" aria-selected="true">Overview &amp; Defences</button>
+        <button type="button" role="tab" class="tab-btn" data-tab="workbench" aria-selected="false">Full DPS &amp; Config</button>
         <button type="button" role="tab" class="tab-btn" data-tab="advisor" aria-selected="false">Progression Advisor</button>
         <button type="button" role="tab" class="tab-btn" data-tab="autoconfig" aria-selected="false">AutoConfig Intelligence</button>
         <button type="button" role="tab" class="tab-btn" data-tab="boss" aria-selected="false">Boss Readiness</button>
@@ -164,6 +166,38 @@
         <button type="button" role="tab" class="tab-btn" data-tab="timeline" aria-selected="false">Progression Timeline</button>
         <button type="button" role="tab" class="tab-btn" data-tab="export" aria-selected="false">Export &amp; Share</button>
       </nav>
+
+      <section class="wb-toolbar" aria-label="Working build">
+        <label for="wbScenario">Combat profile</label>
+        <select id="wbScenario">
+          <option value="imported">As Imported</option>
+          <option value="mapping" disabled>Mapping</option>
+          <option value="boss" disabled>Sustained Boss</option>
+        </select>
+        <button type="button" class="btn btn-primary btn-sm" id="wbCalculate">Calculate with Lua</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="wbSave">Save Snapshot</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="wbUndo" hidden>Undo swap</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="wbCancel" hidden>Stop waiting</button>
+        <p id="wbStatus" class="wb-status" role="status"></p>
+        <p id="wbError" class="wb-error" role="alert" hidden></p>
+      </section>
+
+      <div class="tab-panel" id="tab-workbench" role="tabpanel" hidden>
+        <section class="panel wb-panel" aria-labelledby="wbDpsHeading">
+          <h2 id="wbDpsHeading">Full DPS</h2>
+          <p class="panel-desc">PoB adds the selected contributions as a theoretical total. Check whether skills can overlap in play.</p>
+          <div id="wbDps"></div>
+          <div id="wbScope"></div>
+          <div class="wb-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="wbScan" disabled>Analyze all skills</button>
+          </div>
+          <div id="wbSkillRows"></div>
+        </section>
+        <section class="panel wb-panel" aria-labelledby="wbReviewHeading">
+          <h2 id="wbReviewHeading">Configuration Review</h2>
+          <div id="wbReview"></div>
+        </section>
+      </div>
 
       <!-- TAB 1: OVERVIEW & DEFENCES -->
       <div class="tab-panel is-active" id="tab-overview" role="tabpanel">
@@ -442,6 +476,12 @@
 
       <!-- TAB 2: SKILLS & OPTIMIZER -->
       <div class="tab-panel" id="tab-skills" role="tabpanel" hidden>
+        <section class="panel wb-panel" aria-labelledby="wbSupportHeading">
+          <h2 id="wbSupportHeading">Rank support swaps</h2>
+          <p class="panel-desc">Replace one support at a time and compare the same swap in Mapping and Sustained Boss.</p>
+          <div id="wbSupport"></div>
+          <p class="wb-status wb-rank-progress" id="wbSupportProgress" role="status"></p>
+        </section>
         <div class="forge-panel optimizer-bar">
           <div>
             <h2>Support Gem Optimizer — <span id="optModeHeading">Mapping Mode</span></h2>
@@ -544,6 +584,12 @@
 
       <!-- TAB 3: GEAR WORKBENCH -->
       <div class="tab-panel" id="tab-gear" role="tabpanel" hidden>
+        <section class="panel wb-panel" aria-labelledby="wbGearHeading">
+          <h2 id="wbGearHeading">Rank gear swaps</h2>
+          <p class="panel-desc">Compare pasted items for one slot. Workbench can also test higher rolls on an eligible equipped rare.</p>
+          <div id="wbGear"></div>
+          <p class="wb-status wb-rank-progress" id="wbGearProgress" role="status"></p>
+        </section>
         <div class="forge-panel">
           <div class="panel-head">
             <h2>Slot-by-Slot Rare Affix Audit</h2>
@@ -1081,9 +1127,26 @@
     </div>
   </div>
 
+  <dialog id="wbSnapshot" class="wb-snapshot" aria-labelledby="wbSnapshotTitle">
+    <form method="dialog">
+      <div class="wb-snapshot-head">
+        <h2 id="wbSnapshotTitle">Save PoB2 Snapshot</h2>
+        <button class="btn btn-ghost btn-sm" aria-label="Close snapshot">Close</button>
+      </div>
+    </form>
+    <p id="wbSnapshotState" class="panel-desc"></p>
+    <div class="wb-actions">
+      <button type="button" class="btn btn-primary btn-sm" data-wb-save="copy">Copy PoB2 code</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-wb-save="txt">Text (.txt)</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-wb-save="xml">XML (.xml)</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-wb-save="md">Markdown (.md)</button>
+    </div>
+    <p id="wbSnapshotStatus" role="status"></p>
+  </dialog>
+
   <footer class="site-footer">
     <div class="footer-inner">
-      <span>PoB2 Build Studio — 100% client-side Path of Building 2 decoder, diff studio &amp; optimizer.</span>
+      <span>PoB2 Build Studio · Path of Building 2 inspection, comparison and optimization.</span>
       <a href="https://github.com/Demonad112/POB2-workbench" target="_blank" rel="noopener noreferrer">GitHub Repository</a>
     </div>
   </footer>

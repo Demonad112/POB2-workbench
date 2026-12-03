@@ -141,6 +141,10 @@
       const resolved = await PoB2Decoder.resolvePobInput(rawText);
       const data = PoB2Decoder.decodeAndParse(resolved);
       currentBuild = data;
+      PoB2Workbench.load(data, (workingBuild) => {
+        currentBuild = workingBuild;
+        renderAll();
+      });
       activeGearFilter = 'All';
       saveRecentBuild(data, resolved);
       switchStudioView('single');

@@ -31,6 +31,8 @@ import xml.etree.ElementTree as ET
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from workbench_request import OPERATIONS, validate as validate_workbench
+
 PORT = int(os.environ.get("PORT", "8080"))
 POB2_DIR = os.environ.get("POB2_DIR", "/opt/PathOfBuilding-PoE2")
 API_TOKEN = os.environ.get("API_TOKEN", "").strip()
@@ -48,9 +50,9 @@ class InputValidationError(ValueError):
     """Raised when a PoB2 share code or XML payload fails strict validation."""
 
 
-def resolve_pob2_commit(pob2_dir: str) -> str:
+def resolve_pob2_commit(pob2_dir: str, env_variable="POB2_COMMIT") -> str:
     """Resolve exact 40-char PathOfBuilding-PoE2 commit SHA."""
-    env_sha = os.environ.get("POB2_COMMIT", "").strip()
+    env_sha = os.environ.get(env_variable, "").strip()
     commit_file = os.path.join(pob2_dir, ".pob2_commit")
     if os.path.isfile(commit_file):
         try:
@@ -286,6 +288,9 @@ class LuaJitDaemon:
 
 
 POB2_COMMIT = resolve_pob2_commit(POB2_DIR)
+WORKBENCH_POB2_DIR = os.environ.get("WORKBENCH_POB2_DIR", POB2_DIR)
+WORKBENCH_POB2_COMMIT = (resolve_pob2_commit(WORKBENCH_POB2_DIR, "WORKBENCH_POB2_COMMIT")
+                         if WORKBENCH_POB2_DIR != POB2_DIR else POB2_COMMIT)
 DAEMON = LuaJitDaemon(POB2_DIR, LUA_DRIVER, BOOT_TIMEOUT, CALC_TIMEOUT)
 
 
@@ -295,6 +300,58 @@ def run_pob2_luajit(xml_text: str, what_if_mods: list, options=None) -> dict:
     if options.get("analysis"):
         return DAEMON.request("native_analysis", xml_text, extra={"options": options})
     return DAEMON.request("calc", xml_text, what_if_mods=what_if_mods)
+
+
+def run_workbench(workbench: dict) -> dict:
+    cache_input = (1, WORKBENCH_POB2_COMMIT, workbench)
+    cache_key = hashlib.sha256(
+        json.dumps(cache_input, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+    with DAEMON.lock:
+        if cache_key in DAEMON.cache:
+            DAEMON.cache.move_to_end(cache_key)
+            return DAEMON.cache[cache_key]
+
+        # Release the warm runtime before starting the isolated job.
+        DAEMON._kill_locked()
+
+        with tempfile.TemporaryDirectory(prefix="pob2_calc_") as tmpdir:
+            request_path = os.path.join(tmpdir, "request.json")
+            with open(request_path, "w", encoding="utf-8") as f:
+                json.dump(workbench, f, ensure_ascii=False)
+            src_dir = os.path.join(WORKBENCH_POB2_DIR, "src")
+            env = {**os.environ, "POB2_REQUEST_PATH": request_path}
+
+            proc = subprocess.run(
+                ["luajit", LUA_DRIVER],
+                cwd=src_dir,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=CALC_TIMEOUT,
+            )
+            if proc.returncode != 0:
+                print(f"LuaJIT calculation exited with code {proc.returncode}.", flush=True)
+                raise RuntimeError("PoB could not complete this calculation. Check build compatibility and retry.")
+
+            marker = "\n__POB2_JSON_START__\n"
+            _, separator, result_text = ("\n" + proc.stdout).rpartition(marker)
+            if not separator:
+                raise RuntimeError("Worker did not emit JSON payload marker.")
+            try:
+                result = json.loads(result_text)
+            except json.JSONDecodeError as exc:
+                raise RuntimeError("Worker emitted an invalid calculation response.") from exc
+
+            result["engine"] = "native-luajit"
+            result["pob_commit"] = WORKBENCH_POB2_COMMIT
+            result["contract_version"] = 1
+            if workbench["operation"] != "apply":
+                DAEMON.cache[cache_key] = result
+                if len(DAEMON.cache) > MAX_CACHE_ENTRIES:
+                    DAEMON.cache.popitem(last=False)
+            return result
 
 
 def analysis_options(p):
@@ -340,7 +397,10 @@ class WorkerHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def _check_auth(self) -> bool:
         if not API_TOKEN:
@@ -383,6 +443,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 "daemon_restarts": DAEMON.restarts,
                 "cached_builds": len(DAEMON.cache),
                 "analysis_schema": 2,
+                "workbench_operations": OPERATIONS,
+                "workbench_pob2_commit": WORKBENCH_POB2_COMMIT,
                 "autoconfig_endpoints": [
                     "/autoconfig/inspect",
                     "/autoconfig/plan",
@@ -397,6 +459,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = self.path.split("?", 1)[0].rstrip("/")
         valid_paths = {
+            "/api/workbench",
             "/api/calc",
             "/autoconfig/inspect",
             "/autoconfig/plan",
@@ -430,6 +493,15 @@ class WorkerHandler(BaseHTTPRequestHandler):
             return
 
         try:
+            if path == "/api/workbench":
+                try:
+                    request = validate_workbench(payload)
+                except ValueError as exc:
+                    self._send_json(400, {"error": str(exc)})
+                    return
+                self._send_json(200, run_workbench(request))
+                return
+
             if path == "/api/calc":
                 what_if_mods = payload.get("what_if_mods") or []
                 try:

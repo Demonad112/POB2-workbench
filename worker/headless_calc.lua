@@ -60,6 +60,36 @@ end
 local IS_DAEMON = (arg and arg[1] == "--daemon")
 
 -- Boot PathOfBuilding-PoE2 HeadlessWrapper ONCE
+local requestPath = os.getenv("POB2_REQUEST_PATH")
+if requestPath and requestPath ~= "" then
+  local gc = collectgarbage
+  collectgarbage = function(action, value)
+    if action == "setpause" then return gc(action, math.min(value, 130)) end
+    return gc(action, value)
+  end
+  gc("setpause", 130)
+  gc("setstepmul", 250)
+  dofile("HeadlessWrapper.lua")
+  collectgarbage = gc
+  assert(build, "Headless PoB did not initialize")
+  local zlib = require("zlib")
+  function Inflate(bytes)
+    return (zlib.inflate()(bytes))
+  end
+  function Deflate(bytes)
+    return (zlib.deflate()(bytes, "finish"))
+  end
+  table.unpack = table.unpack or unpack
+  local here = scriptDir()
+  local workbench = dofile(here .. "/workbench.lua")
+  local request = assert(require("dkjson").decode(readFile(requestPath)))
+  local result = workbench.run(request)
+  result.pob_version = launch.versionNumber
+  print("__POB2_JSON_START__")
+  print(workbench.encode(result))
+  return
+end
+
 dofile("HeadlessWrapper.lua")
 
 local dkjson = require("dkjson")
