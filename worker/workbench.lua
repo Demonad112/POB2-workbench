@@ -251,9 +251,9 @@ local function reviewProfile(imported, base, name, manual)
     local explicit = copiedInputs[config.activeConfigSetId] or {}
     local defaulted = not explicit[key]
     if previous == nil then previous = config:GetDefaultState(key, type(value)) end
-    overlay[key] = value
     local effective = manual and manual[key]
     if effective == nil then effective = value end
+    overlay[key] = effective
     decisions[#decisions + 1] = {
       key = key, label = reviewFields[key], imported = scalar(previous), imported_default = defaulted,
       value = effective, suggested = value, reason = reason, borderline = not not borderline,
@@ -292,16 +292,19 @@ local function reviewProfile(imported, base, name, manual)
     propose("conditionEnemyOnProfaneGround", false, reason, true)
   end
   local flags = selfUsedSkill()
-  if flags and (enemy.Speed or 0) > 0 then
-    local function recent(key, applicable, reason)
-      if applicable and isShown(key) then propose(key, true, reason) end
+  local regular = flags and (enemy.Speed or 0) > 0
+  local function recent(key, applicable, reason)
+    if applicable and isShown(key) then
+      propose(key, true, reason)
+    elseif boss and imported[key] == true then
+      propose(key, false, "The selected self-used skill does not establish this condition.", true)
     end
-    recent("conditionUsedSkillRecently", true, "This profile assumes regular use of the selected self-used skill.")
-    recent("conditionAttackedRecently", flags.attack, "The selected skill is a self-used attack.")
-    recent("conditionCastSpellRecently", flags.spell, "The selected skill is a self-cast spell.")
-    recent("conditionHitRecently", flags.hit and (enemy.HitChance or 0) >= 90,
-      "The selected skill can reliably land hits in the recent window.")
   end
+  recent("conditionUsedSkillRecently", regular, "This profile assumes regular use of the selected self-used skill.")
+  recent("conditionAttackedRecently", regular and flags.attack, "The selected skill is a self-used attack.")
+  recent("conditionCastSpellRecently", regular and flags.spell, "The selected skill is a self-cast spell.")
+  recent("conditionHitRecently", regular and flags.hit and (enemy.HitChance or 0) >= 90,
+    "The selected skill can reliably land hits in the recent window.")
   for key, value in pairs(manual or {}) do
     overlay[key] = value
   end

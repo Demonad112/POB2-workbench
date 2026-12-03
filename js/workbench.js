@@ -220,7 +220,7 @@
       <th scope="row">${escape(row.name || row.label)}<small>${escape(row.label)}</small></th>
       ${row.profiles ? cell(row.profiles.mapping) + cell(row.profiles.boss) : `<td colspan="2">${escape(row.error)}</td>`}
       <td>${row.profiles ? `<button type="button" class="btn btn-secondary btn-sm" data-wb-apply="${kind}" data-wb-index="${row.index}"${job || state.stale ? ' disabled' : ''}>Apply swap</button>` : ''}</td></tr>`);
-    return `<p class="panel-desc">${ranking.rows.length} of ${ranking.total} candidates tested · ${escape(provenance(ranking.engine))}</p>
+    return `<p class="panel-desc">${ranking.rows.length} of ${ranking.total} candidates tested under fixed assumptions · ${escape(provenance(ranking.engine))}</p>
       ${table(['Candidate', 'Mapping', 'Sustained Boss', 'Working build'], rows, kind + ' swap results')}`;
   }
 
@@ -441,6 +441,13 @@
     state.onWorkingBuild?.(saved);
     invalidate();
     await calculate(signal);
+    const changes = ['mapping', 'boss'].map((name) => {
+      const ranked = row.profiles[name].stats;
+      const applied = state.result.profiles[name].stats;
+      const delta = applied.FullDPS - ranked.FullDPS;
+      return labels[name] + ' ' + signed(delta) + ' Full DPS versus the ranked trial';
+    });
+    state.message = 'Profiles recalculated after the swap. ' + changes.join(' · ');
   }
 
   function undo() {
@@ -457,10 +464,12 @@
 
   function openSnapshot() {
     try {
+      const xml = snapshotXml();
+      const imported = state.scenario === 'imported' && !Object.keys(state.scope).length;
       snapshot = {
-        xml: snapshotXml(), scenario: labels[state.scenario], stale: state.stale,
-        stats: profile()?.stats, overlay: currentOverlay(),
-        engine: state.result, history: state.history.map((edit) => edit.name),
+        xml, scenario: labels[state.scenario], stale: state.stale,
+        stats: PoB2Decoder.decodeAndParse(xml).stats, overlay: currentOverlay(),
+        engine: imported ? null : state.result, history: state.history.map((edit) => edit.name),
         originalDps: state.original.stats.FullDPS,
       };
       $('wbSnapshotState').textContent = `${snapshot.scenario} · ${snapshot.history.length} applied swaps`;
@@ -494,8 +503,8 @@
           const delta = current.originalDps && Number.isFinite(previous) && Number.isFinite(dps) ? signed(dps - previous) : '—';
           const changes = current.history.map((name) => '- ' + String(name).replace(/[\r\n]/g, ' '));
           const lines = ['# PoB2 Workbench Snapshot', '', current.scenario, '', ...changes, '',
-            current.stale ? 'Calculated results are stale.' : current.engine
-              ? [provenance(current.engine), `Full DPS ${fmt(dps)} (change from original ${delta})`].join('\n\n') : 'Saved PoB export.',
+            current.stale ? 'Calculated results are stale.' : current.engine ? provenance(current.engine) : 'Saved PoB export.',
+            `Full DPS ${fmt(dps)} (change from original ${delta})`,
             '', ...Object.entries(current.overlay).map(([key, value]) => `- ${key}: ${displaySetting(value)}`),
             '', '```text', code, '```', ''];
           content = lines.join('\n');
