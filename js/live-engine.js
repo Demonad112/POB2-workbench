@@ -267,6 +267,32 @@
     );
   }
 
+  async function runWorkbench(xml, request, signal) {
+    const config = getConfig();
+    const endpoint = config.endpoint || HOSTED_RENDER_ENDPOINT;
+    let response;
+    try {
+      response = await fetch(`${endpoint}/api/workbench`, {
+        method: 'POST',
+        headers: buildHeaders(config.token),
+        body: JSON.stringify({ ...request, xml }),
+        signal,
+      });
+    } catch (error) {
+      if (error.name === 'AbortError') throw error;
+      throw new Error('Could not reach the native Lua worker. Check Live Engine settings and try again.');
+    }
+    if (response.status === 404) {
+      throw new Error('This endpoint lacks the Workbench calculation API. Connect an updated worker in Live Engine settings.');
+    }
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || `Lua calculation failed (HTTP ${response.status}).`);
+    if (result.engine !== 'native-luajit' || result.contract_version !== 1) {
+      throw new Error('The worker returned an unsupported calculation contract.');
+    }
+    return result;
+  }
+
   function runStatWeights(xmlText, options = {}) {
     return runWasmWorkerTask({ type: 'stat_weights', xml: xmlText, pinnacleBoss: Boolean(options.pinnacleBoss) }, options);
   }
@@ -315,6 +341,7 @@
     testConnection,
     computeLiveVsXmlDeltas,
     runLiveCalculation,
+    runWorkbench,
     runStatWeights,
     runPassiveTopNodes,
     runSupportRanker,

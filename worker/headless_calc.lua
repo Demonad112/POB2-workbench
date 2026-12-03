@@ -48,7 +48,36 @@ local function numOrZero(v)
 end
 
 -- Boot PathOfBuilding-PoE2 HeadlessWrapper ONCE
+local gc = collectgarbage
+collectgarbage = function(action, value)
+  if action == "setpause" then return gc(action, math.min(value, 130)) end
+  return gc(action, value)
+end
+gc("setpause", 130)
+gc("setstepmul", 250)
 dofile("HeadlessWrapper.lua")
+collectgarbage = gc
+assert(build, "Headless PoB did not initialize")
+local zlib = require("zlib")
+function Inflate(bytes)
+  return (zlib.inflate()(bytes))
+end
+function Deflate(bytes)
+  return (zlib.deflate()(bytes, "finish"))
+end
+table.unpack = table.unpack or unpack
+
+local requestPath = os.getenv("POB2_REQUEST_PATH")
+if requestPath and requestPath ~= "" then
+  local here = debug.getinfo(1, "S").source:sub(2):match("^(.*)/") or "."
+  local workbench = dofile(here .. "/workbench.lua")
+  local request = assert(require("dkjson").decode(readFile(requestPath)))
+  local result = workbench.run(request)
+  result.pob_version = launch.versionNumber
+  print("__POB2_JSON_START__")
+  print(workbench.encode(result))
+  return
+end
 
 local function evaluateBuild(xmlPath, whatIfPath)
   local xmlText = readFile(xmlPath)
@@ -60,11 +89,17 @@ local function evaluateBuild(xmlPath, whatIfPath)
 
   local groupsJson = {}
   local socketGroups = build.skillsTab.socketGroupList or {}
-  for idx, sg in ipairs(socketGroups) do
+  for idx, sg in ipairs(os.getenv("POB2_INCLUDE_GROUPS") == "false" and {} or socketGroups) do
     if sg.enabled and sg.displaySkillList and #sg.displaySkillList > 0 then
       local active = sg.displaySkillList[1]
-      local calcFunc = build.calcsTab:GetMiscCalculator()
-      local gOut = calcFunc({ mainSocketGroup = idx }) or {}
+      local previous = build.mainSocketGroup
+      build.mainSocketGroup = idx
+      wipeGlobalCache()
+      local calcs = build.calcsTab.calcs
+      local env = calcs.initEnv(build, "MAIN")
+      calcs.perform(env)
+      local gOut = env.player.output
+      build.mainSocketGroup = previous
       local showAvg = (active.activeEffect and active.activeEffect.grantedEffect and active.activeEffect.grantedEffect.statSet and active.activeEffect.grantedEffect.statSet.showAverage) or false
       local skillName = (active.activeEffect and active.activeEffect.grantedEffect and active.activeEffect.grantedEffect.name) or sg.label or ("Group " .. idx)
       table.insert(groupsJson, string.format(

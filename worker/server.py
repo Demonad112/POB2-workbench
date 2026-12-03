@@ -13,6 +13,9 @@ import subprocess
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from workbench_request import OPERATIONS, validate
 
 PORT = int(os.environ.get("PORT", "8080"))
 POB2_DIR = os.environ.get("POB2_DIR", "/opt/PathOfBuilding-PoE2")
@@ -26,11 +29,20 @@ LUA_DRIVER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "headless_
 # Serialize LuaJIT runs so 512 MB instances never spawn two concurrent LuaJIT processes (prevents OOM)
 CALC_LOCK = threading.Lock()
 RESULT_CACHE = OrderedDict()
+JOB_SLOTS = threading.BoundedSemaphore(3)
+CONTRACT_VERSION = 1
+try:
+    POB_PIN = (Path(POB2_DIR) / ".workbench-pin").read_text().strip()
+except OSError:
+    POB_PIN = None
 
 
-def run_pob2_luajit(xml_text: str, what_if_mods: list) -> dict:
+def run_pob2_luajit(xml_text: str, what_if_mods: list, include_groups=True, workbench=None) -> dict:
     clean_mods = [str(m).strip() for m in (what_if_mods or []) if str(m).strip()]
-    cache_key = hashlib.sha256((xml_text + "\n---\n" + "\n".join(clean_mods)).encode("utf-8")).hexdigest()
+    cache_input = (CONTRACT_VERSION, POB_PIN, xml_text, clean_mods, include_groups, workbench)
+    cache_key = hashlib.sha256(
+        json.dumps(cache_input, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
 
     with CALC_LOCK:
         if cache_key in RESULT_CACHE:
@@ -49,6 +61,11 @@ def run_pob2_luajit(xml_text: str, what_if_mods: list) -> dict:
             env = os.environ.copy()
             env["POB2_XML_PATH"] = xml_path
             env["POB2_WHAT_IF_PATH"] = mods_path
+            env["POB2_INCLUDE_GROUPS"] = str(include_groups).lower()
+            if workbench is not None:
+                request_path = Path(tmpdir) / "request.json"
+                request_path.write_text(json.dumps(workbench, ensure_ascii=False), encoding="utf-8")
+                env["POB2_REQUEST_PATH"] = str(request_path)
 
             proc = subprocess.run(
                 ["luajit", LUA_DRIVER],
@@ -59,18 +76,25 @@ def run_pob2_luajit(xml_text: str, what_if_mods: list) -> dict:
                 timeout=CALC_TIMEOUT,
             )
             if proc.returncode != 0:
-                raise RuntimeError(f"LuaJIT exited {proc.returncode}: {(proc.stderr or proc.stdout)[-400:]}")
+                print(f"LuaJIT calculation exited with code {proc.returncode}.", flush=True)
+                raise RuntimeError("PoB could not complete this calculation. Check build compatibility and retry.")
 
-            marker = "__POB2_JSON_START__"
-            out = proc.stdout or ""
-            idx = out.rfind(marker)
-            if idx == -1:
+            marker = "\n__POB2_JSON_START__\n"
+            _, separator, result_text = ("\n" + proc.stdout).rpartition(marker)
+            if not separator:
                 raise RuntimeError("Worker did not emit JSON payload marker.")
-            result = json.loads(out[idx + len(marker):].strip())
+            try:
+                result = json.loads(result_text)
+            except json.JSONDecodeError as exc:
+                raise RuntimeError("Worker emitted an invalid calculation response.") from exc
 
-            RESULT_CACHE[cache_key] = result
-            if len(RESULT_CACHE) > MAX_CACHE_ENTRIES:
-                RESULT_CACHE.popitem(last=False)
+            result["engine"] = "native-luajit"
+            result["pob_commit"] = POB_PIN
+            result["contract_version"] = CONTRACT_VERSION
+            if workbench is None or workbench["operation"] != "apply":
+                RESULT_CACHE[cache_key] = result
+                if len(RESULT_CACHE) > MAX_CACHE_ENTRIES:
+                    RESULT_CACHE.popitem(last=False)
             return result
 
 
@@ -87,7 +111,10 @@ class WorkerHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # The user stopped waiting or closed the app.
 
     def _check_auth(self) -> bool:
         if not API_TOKEN:
@@ -111,12 +138,16 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 "engine": "PathOfBuilding-PoE2",
                 "pob2_src_present": os.path.isdir(os.path.join(POB2_DIR, "src")),
                 "cached_builds": len(RESULT_CACHE),
+                "pob_commit": POB_PIN,
+                "contract_version": CONTRACT_VERSION,
+                "workbench_operations": OPERATIONS,
             })
             return
         self._send_json(404, {"error": "Not found"})
 
     def do_POST(self):
-        if self.path.rstrip("/") != "/api/calc":
+        path = self.path.rstrip("/")
+        if path not in ("/api/calc", "/api/workbench"):
             self._send_json(404, {"error": "Not found"})
             return
         if not self._check_auth():
@@ -139,19 +170,38 @@ class WorkerHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": f"Invalid JSON body: {exc}"})
             return
 
-        xml_text = str(payload.get("xml", "")).strip()
-        if not xml_text or "<PathOfBuilding" not in xml_text:
-            self._send_json(400, {"error": "Missing valid PoB2 XML in 'xml' field."})
+        try:
+            if path == "/api/workbench":
+                workbench = validate(payload)
+                xml_text, what_if_mods, include_groups = workbench["xml"], [], False
+            else:
+                workbench = None
+                if not isinstance(payload, dict):
+                    raise ValueError("Expected a JSON object.")
+                xml_text = payload.get("xml")
+                if not isinstance(xml_text, str) or "<PathOfBuilding" not in xml_text:
+                    raise ValueError("Missing valid PoB2 XML in 'xml' field.")
+                what_if_mods = payload.get("what_if_mods") or []
+                if (not isinstance(what_if_mods, list) or len(what_if_mods) > 40
+                        or any(not isinstance(mod, str) or len(mod) > 1_000 for mod in what_if_mods)):
+                    raise ValueError("Invalid what-if modifier list.")
+                include_groups = payload.get("include_groups") is not False
+        except ValueError as exc:
+            self._send_json(400, {"error": str(exc)})
             return
 
-        what_if_mods = payload.get("what_if_mods") or []
+        if not JOB_SLOTS.acquire(blocking=False):
+            self._send_json(503, {"error": "The worker is busy. Retry after the current calculations finish."})
+            return
         try:
-            result = run_pob2_luajit(xml_text, what_if_mods)
+            result = run_pob2_luajit(xml_text, what_if_mods, include_groups, workbench)
             self._send_json(200, result)
         except subprocess.TimeoutExpired:
             self._send_json(504, {"error": f"PoB2 calculation timed out after {CALC_TIMEOUT}s."})
-        except Exception as exc:
+        except RuntimeError as exc:
             self._send_json(500, {"error": str(exc)})
+        finally:
+            JOB_SLOTS.release()
 
 
 if __name__ == "__main__":
