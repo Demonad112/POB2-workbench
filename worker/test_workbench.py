@@ -38,6 +38,18 @@ def check(corpus, endpoint):
     assert math.isclose(base["FullDPS"], 1593648.1072191, rel_tol=1e-8)
     assert math.isclose(base["TotalDPS"], 420111.45, abs_tol=0.01)
     assert math.isclose(base["TotalEHP"], 20451.92, abs_tol=0.01)
+    reimport = calculate("verify")
+    assert reimport["pob_commit"] == review["pob_commit"]
+    assert reimport["baseline"]["context"] == review["baseline"]["context"]
+    assert reimport["baseline"]["stats"]["FullDPS"] == base["FullDPS"]
+    parity = calculate("parity")
+    with urllib.request.urlopen(endpoint.rstrip("/") + "/health", timeout=15) as result:
+        health = json.load(result)
+    assert parity["pob_commit"] == health["pob2_commit"]
+    assert parity["baseline"]["context"]["groups"]
+    assert parity["baseline"]["stats"]["TotalEHP"] > 0
+    evidence = calculate("evidence")["profiles"]["sustained_boss"]
+    assert evidence["conditionEnemyOnProfaneGround"]["evidence"]
     boss_decisions = {row["key"]: row for row in review["profiles"]["boss"]["decisions"]}
     assert boss_decisions["enemyIsBoss"]["imported_default"]
     ground = boss_decisions["conditionEnemyOnProfaneGround"]

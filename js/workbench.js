@@ -15,6 +15,12 @@
     ManaCost: 'Mana cost per use',
     SpiritUnreserved: 'Unreserved Spirit',
   };
+  const parityMetrics = {
+    FullDPS: 'Full DPS', TotalDPS: 'Selected skill DPS', CombinedDPS: 'Selected skill combined DPS',
+    AverageDamage: 'Selected skill average damage', TotalEHP: metrics.TotalEHP,
+    ...Object.fromEntries(Object.entries(metrics).filter(([key]) => key.endsWith('MaximumHitTaken'))),
+  };
+  const contextKeys = ['config_set', 'skill_set', 'item_set', 'tree_set', 'main_group'];
   const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
   const escape = (value) => String(value ?? '').replace(/[&<>"']/g,
     (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
@@ -33,7 +39,7 @@
       original: build, xml: build.raw_xml, saved: build, onWorkingBuild, scenario: 'imported',
       scope: {}, manual: {}, result: null, stale: false, scan: null, history: [],
       group: null, position: null, slot: '', gearText: '', includeTarget: true,
-      rankScenario: 'boss', metric: 'FullDPS', rankings: {}, message: '', error: '',
+      rankScenario: 'boss', metric: 'FullDPS', rankings: {}, parity: null, evidence: null, swapTrace: null, message: '', error: '',
     };
     render();
   }
@@ -56,6 +62,8 @@
   function renderStatus() {
     const disabled = Boolean(job);
     $('wbScope').inert = disabled;
+    $('wbParity').disabled = disabled;
+    $('wbEvidence').disabled = disabled || !state.result || state.stale;
     $('wbReview').inert = disabled;
     $('wbScenario').value = state.scenario;
     $('wbScenario').disabled = disabled;
@@ -140,6 +148,100 @@
     </details>`;
   }
 
+  function equivalent(a, b) {
+    if (typeof a !== 'number' || typeof b !== 'number') return a === b && ['inf', '-inf'].includes(a);
+    return Math.abs(a - b) <= Math.max(0.1, Math.max(Math.abs(a), Math.abs(b)) * 0.0001);
+  }
+
+  function sameContext(a, b) {
+    return Boolean(a && b && contextKeys.every((key) => a[key] != null && a[key] === b[key])
+      && Array.isArray(a.groups) && Array.isArray(b.groups) && a.groups.join(',') === b.groups.join(','));
+  }
+
+  function sameConfig(a, b) {
+    return Boolean(a && b && Object.keys(a).length === Object.keys(b).length
+      && Object.entries(a).every(([key, value]) => Object.hasOwn(b, key) && b[key] === value));
+  }
+
+  function metricCoverage(a, b, keys) {
+    return keys.filter((key) => (a[key] !== undefined || b[key] !== undefined) && !equivalent(a[key], b[key]));
+  }
+
+  function renderParity() {
+    const result = state.parity;
+    if (!result) {
+      $('wbParityResults').replaceChildren();
+    } else {
+      const { native, wasm, errors } = result;
+      const baseline = native?.baseline;
+      const revision = native?.pob_commit;
+      const sameRevision = /^[0-9a-f]{40}$/i.test(revision || '') && wasm?.pob2_commit === revision;
+      const a = baseline?.stats || {};
+      const b = wasm?.stats || {};
+      const aligned = sameRevision && sameContext(baseline?.context, wasm?.context)
+        && sameConfig(baseline.context.config, wasm.context.config)
+        && Boolean(baseline.show_average) === wasm.show_average;
+      const keys = Object.keys(parityMetrics);
+      const requiredKeys = keys.filter((key) => !['CombinedDPS', 'TotalDPS', 'AverageDamage'].includes(key));
+      requiredKeys.push(baseline?.show_average ? 'AverageDamage' : 'TotalDPS');
+      const complete = requiredKeys.every((key) => a[key] !== undefined && b[key] !== undefined);
+      const mismatches = aligned ? metricCoverage(a, b, keys) : [];
+      const verdict = !native || !wasm ? 'Parity unavailable'
+        : !sameRevision ? 'Different engine revisions'
+        : !aligned ? 'Different active settings or skill scope'
+        : mismatches.length ? 'Engine results differ'
+        : !complete ? 'Insufficient metric coverage'
+        : 'Parity verified';
+      const rows = Object.entries(parityMetrics).map(([key, label]) => `<tr><th scope="row">${escape(label)}</th>
+        <td>${fmt(state.saved.stats[key])}</td><td>${fmt(a[key])}</td><td>${fmt(b[key])}</td>
+        <td>${aligned && (a[key] !== undefined || b[key] !== undefined) ? mismatches.includes(key) ? 'Differs' : 'Agrees' : '—'}</td></tr>`);
+      const describe = (label, commit, ctx, enemy) => {
+        const detail = ctx ? ` · Config ${ctx.config_set} · Skills ${ctx.skill_set} · Gear ${ctx.item_set} · Tree ${ctx.tree_set} · Main group ${ctx.main_group} · Enemy ${enemy || 'PoB default'} · Full DPS groups ${ctx.groups?.join(', ') || 'none'}` : '';
+        return `<p class="panel-desc">${escape(label + ' · ' + (commit || 'revision unavailable') + detail)}</p>`;
+      };
+      $('wbParityResults').innerHTML = `<p><strong>${verdict}</strong></p>
+        ${errors.map((error) => `<p class="panel-desc">${escape(error)}</p>`).join('')}
+        ${describe('Native Lua', revision, baseline?.context, baseline?.context?.config?.enemyIsBoss)}
+        ${describe('Browser WASM', wasm?.pob2_commit, wasm?.context, wasm?.context?.config?.enemyIsBoss)}
+        <p class="panel-desc">Tolerance is 0.1 absolute or 0.01% relative, whichever is larger. Saved stats reflect the export's original scope.</p>
+        ${state.result?.pob_commit && revision && state.result.pob_commit !== revision
+          ? `<p class="panel-desc">Combat profiles use a separate native revision · ${escape(state.result.pob_commit)}</p>` : ''}
+        ${table(['Metric', 'Saved Export', 'Native Lua', 'Browser WASM', 'Parity'], rows, 'Engine parity')}`;
+    }
+    const swap = state.swapTrace;
+    $('wbSwapTrace').innerHTML = swap ? `<h3>Applied swap · ${escape(swap.name)}</h3>${swap.verified
+      ? table(['Profile', 'Ranked Full DPS', 'Applied Full DPS', 'Effective hit pool Δ', 'Assumption changes'], swap.rows.map((row) =>
+        `<tr><th scope="row">${escape(row.label)}</th><td>${fmt(row.ranked)}</td><td>${fmt(row.applied)}</td><td>${signed(row.ehpDelta)}</td>
+          <td>${escape(row.changes.join(' · ') || 'No changes')}</td></tr>`), 'Applied swap comparison')
+      : '<p class="panel-desc">The worker revision changed during the swap. Recalculate before comparing results.</p>'}` : '';
+  }
+
+  async function compareEngines(signal) {
+    const xml = snapshotXml({ scopeOnly: true });
+    state.message = 'Comparing native Lua and browser WASM…';
+    render();
+    const results = await Promise.allSettled([
+      PoB2LiveEngine.runWorkbench(xml, { operation: 'parity' }, signal),
+      PoB2LiveEngine.runWasmParity(xml),
+    ]);
+    ensureCurrent(signal);
+    const [native, wasm] = results.map((result) => result.value);
+    const errors = results.flatMap((result, index) => result.status === 'rejected'
+      ? [(index === 0 ? 'Native Lua: ' : 'Browser WASM: ') + result.reason.message] : []);
+    state.parity = { native, wasm, errors };
+    state.message = '';
+  }
+
+  async function traceEvidence(signal) {
+    state.message = 'Tracing active build mechanics…';
+    render();
+    const result = await request('evidence', {}, signal);
+    ensureCurrent(signal);
+    if (result.pob_commit !== state.result.pob_commit) throw new Error('The PoB data revision changed. Recalculate both profiles and retry.');
+    state.evidence = result;
+    state.message = 'Combat condition evidence is available in Configuration Review.';
+  }
+
   function renderReview() {
     const data = state.result?.profiles;
     if (!data) {
@@ -153,6 +255,9 @@
         const value = manual ?? row.suggested;
         const status = manual !== undefined ? 'Manual' : row.borderline ? 'Borderline'
           : row.imported === value ? 'Kept' : value === true ? 'Added' : value === false ? 'Removed' : 'Adjusted';
+        const planKey = name === 'boss' ? 'sustained_boss' : name;
+        const finding = state.evidence?.profiles[planKey]?.[row.key];
+        const facts = Array.isArray(finding?.evidence) ? finding.evidence : [];
         const selected = typeof value === 'boolean'
           ? selection('true', 'On', String(value)) + selection('false', 'Off', String(value))
           : (state.result.enemy_types || []).map((option) => selection(option.val, option.label, value)).join('');
@@ -160,7 +265,9 @@
           <td>${escape(displaySetting(row.imported) ?? 'Unset')}${row.imported_default ? ' (PoB default)' : ''}</td>
           <td><select aria-label="${escape(labels[name] + ' ' + row.label)}" data-wb-profile="${name}" data-wb-condition="${escape(row.key)}">${selected}</select>
           ${manual !== undefined ? `<button type="button" class="btn btn-ghost btn-sm" data-wb-reset="${escape(row.key)}" data-wb-profile="${name}">Reset</button>` : ''}</td>
-          <td>${escape(row.reason)}</td><td>${escape(metricChanges(row.diff))}
+          <td>${escape(row.reason)}${finding ? `<details><summary>AutoConfig evidence</summary>
+            <small>${escape([finding.confidence, finding.reason].filter(Boolean).join(' · '))}</small>${facts.map((fact) => `<small>${escape([fact.role, fact.origin, fact.detail].filter(Boolean).join(' · '))}</small>`).join('')}</details>` : ''}</td>
+          <td>${escape(metricChanges(row.diff))}
           ${row.on_minus_off ? `<small>On vs. off · ${escape(metricChanges(row.on_minus_off))}</small>` : ''}</td></tr>`;
       });
       return `<section class="wb-review-profile"><h3>${labels[name]}</h3>
@@ -261,18 +368,24 @@
     renderStatus();
     renderDps();
     renderReview();
+    renderParity();
     renderScan();
     renderRankers();
   }
 
   function invalidate() {
     state.stale = Boolean(state.result);
+    state.parity = null;
+    state.evidence = null;
+    state.swapTrace = null;
     state.scan = null;
     state.rankings = {};
     state.message = '';
     state.error = '';
     renderStatus();
     renderDps();
+    renderReview();
+    renderParity();
     renderScan();
     renderRankers();
   }
@@ -380,7 +493,16 @@
   function snapshotXml({ scopeOnly = false } = {}) {
     const overlay = scopeOnly ? {} : currentOverlay();
     if (!Object.keys(overlay).length && !Object.keys(state.scope).length) return state.xml;
-    const doc = new DOMParser().parseFromString(state.xml, 'application/xml');
+    // PoB's XML parser keeps literal attribute whitespace and ignores numeric entities.
+    // Hide it from DOMParser's XML normalization and restore it in the serialized text.
+    let marker = '__POB_ATTRIBUTE_WHITESPACE__';
+    while (state.xml.includes(marker)) marker += '_';
+    const whitespace = ['\t', '\n', '\r', '\r\n'];
+    const tags = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\/?[A-Za-z][\w:.-]*(?:[^'"<>]|"[^"]*"|'[^']*')*>/g;
+    const xml = state.xml.replace(tags, (tag) => tag.startsWith('<!') ? tag : tag.replace(/"[^"]*"|'[^']*'/g,
+      (attribute) => attribute.replace(/\r\n|[\t\n\r]/g, (value) => marker + whitespace.indexOf(value))));
+    const doc = new DOMParser().parseFromString(xml, 'application/xml');
+    if (doc.querySelector('parsererror')) throw new Error('The build XML could not be prepared for export.');
     const root = doc.documentElement;
     if (Object.keys(overlay).length) {
       let config = root.querySelector(':scope > Config');
@@ -421,7 +543,7 @@
         }
       }
     }
-    return new XMLSerializer().serializeToString(doc);
+    return new XMLSerializer().serializeToString(doc).replace(new RegExp(marker + '([0-3])', 'g'), (_, index) => whitespace[index]);
   }
 
   async function applyRow(kind, index, signal) {
@@ -429,6 +551,7 @@
     if (!row?.edit || state.stale) return;
     state.message = 'Applying swap to the working build…';
     render();
+    const rankedProfiles = state.result.profiles;
     const xml = snapshotXml({ scopeOnly: true });
     const result = await PoB2LiveEngine.runWorkbench(xml, { operation: 'apply', edit: row.edit }, signal);
     ensureCurrent(signal);
@@ -441,13 +564,20 @@
     state.onWorkingBuild?.(saved);
     invalidate();
     await calculate(signal);
-    const changes = ['mapping', 'boss'].map((name) => {
-      const ranked = row.profiles[name].stats;
-      const applied = state.result.profiles[name].stats;
-      const delta = applied.FullDPS - ranked.FullDPS;
-      return labels[name] + ' ' + signed(delta) + ' Full DPS versus the ranked trial';
-    });
-    state.message = 'Profiles recalculated after the swap. ' + changes.join(' · ');
+    state.swapTrace = {
+      name: result.name, verified: result.pob_commit === state.result.pob_commit,
+      rows: ['mapping', 'boss'].map((name) => {
+        const ranked = row.profiles[name].stats;
+        const applied = state.result.profiles[name];
+        const original = rankedProfiles[name].overlay;
+        const keys = new Set([...Object.keys(original), ...Object.keys(applied.overlay)]);
+        const changes = [...keys].filter((key) => original[key] !== applied.overlay[key]).map((key) =>
+          `${applied.decisions.find((decision) => decision.key === key)?.label || key}: ${displaySetting(original[key]) ?? 'Inherited'} → ${displaySetting(applied.overlay[key]) ?? 'Inherited'}`);
+        return { label: labels[name], ranked: ranked.FullDPS, applied: applied.stats.FullDPS,
+          ehpDelta: applied.stats.TotalEHP - ranked.TotalEHP, changes };
+      }),
+    };
+    state.message = 'Profiles recalculated after the swap. See Evidence & Parity for the comparison.';
   }
 
   function undo() {
@@ -469,15 +599,53 @@
       snapshot = {
         xml, scenario: labels[state.scenario], stale: state.stale,
         stats: PoB2Decoder.decodeAndParse(xml).stats, overlay: currentOverlay(),
-        engine: imported ? null : state.result, history: state.history.map((edit) => edit.name),
+        engine: imported ? null : state.result, expected: profile()?.context,
+        revision: state.result?.pob_commit, verification: null, history: state.history.map((edit) => edit.name),
         originalDps: state.original.stats.FullDPS,
       };
       $('wbSnapshotState').textContent = `${snapshot.scenario} · ${snapshot.history.length} applied swaps`;
       $('wbSnapshotStatus').textContent = '';
+      $('wbVerifySnapshot').disabled = snapshot.stale || !snapshot.expected;
       $('wbSnapshot').showModal();
     } catch (error) {
       state.error = error.message;
       renderStatus();
+    }
+  }
+
+  async function verifySnapshot() {
+    const current = snapshot;
+    const button = $('wbVerifySnapshot');
+    const status = $('wbSnapshotStatus');
+    button.disabled = true;
+    status.textContent = 'Reimporting the generated PoB2 code in a fresh native session…';
+    try {
+      const code = PoB2Decoder.encodePobCode(current.xml);
+      const reimport = PoB2Decoder.decodeAndParse(code);
+      if (reimport.raw_xml !== current.xml) throw new Error('Share code did not decode to the exported XML.');
+      const result = await PoB2LiveEngine.runWorkbench(reimport.raw_xml, { operation: 'verify' });
+      if (snapshot !== current) return;
+      if (result.pob_commit !== current.revision) throw new Error('The calculation engine revision changed.');
+      const actual = result.baseline;
+      if (!sameContext(current.expected, actual.context) || !sameConfig(current.expected.config, actual.context.config)) {
+        throw new Error('The reimport changed an active set, configuration input, or included Full DPS group.');
+      }
+      const expected = {};
+      for (const key of Object.keys(parityMetrics)) {
+        const value = current.stats[key];
+        if (value != null && value !== '') expected[key] = Number.isFinite(Number(value)) ? Number(value) : value;
+      }
+      if (expected.FullDPS === undefined || expected.TotalEHP === undefined) {
+        throw new Error('Full DPS and effective hit pool are required in the export to verify its reported metrics.');
+      }
+      const differences = metricCoverage(expected, actual.stats, Object.keys(expected));
+      if (differences.length) throw new Error('Reported metrics differ after reimport: ' + differences.map((key) => parityMetrics[key]).join(', ') + '.');
+      current.verification = 'Verified native reimport · ' + result.pob_commit;
+      status.textContent = current.verification;
+    } catch (error) {
+      if (snapshot === current) status.textContent = 'Unverified. ' + error.message;
+    } finally {
+      if (snapshot === current) button.disabled = false;
     }
   }
 
@@ -505,6 +673,7 @@
           const lines = ['# PoB2 Workbench Snapshot', '', current.scenario, '', ...changes, '',
             current.stale ? 'Calculated results are stale.' : current.engine ? provenance(current.engine) : 'Saved PoB export.',
             `Full DPS ${fmt(dps)} (change from original ${delta})`,
+            current.verification || 'Native reimport verification not run or not passed.',
             '', ...Object.entries(current.overlay).map(([key, value]) => `- ${key}: ${displaySetting(value)}`),
             '', '```text', code, '```', ''];
           content = lines.join('\n');
@@ -524,6 +693,9 @@
   }
 
   $('wbCalculate').addEventListener('click', () => run((signal) => calculate(signal, true)));
+  $('wbParity').addEventListener('click', () => run(compareEngines));
+  $('wbEvidence').addEventListener('click', () => run(traceEvidence));
+  $('wbVerifySnapshot').addEventListener('click', verifySnapshot);
   $('wbScan').addEventListener('click', () => run(scan));
   $('wbSave').addEventListener('click', openSnapshot);
   $('wbUndo').addEventListener('click', undo);

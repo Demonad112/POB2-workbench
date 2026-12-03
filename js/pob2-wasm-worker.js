@@ -337,6 +337,50 @@ function __pob2_defences_json(o)
   )
 end
 
+function __pob2_run_parity()
+  __pob2_ensure_loaded(true)
+  if launch.promptMsg or not (build and build.calcsTab and build.calcsTab.mainOutput) then
+    error("PoB could not calculate this build with the installed data revision.")
+  end
+  local out = build.calcsTab.mainOutput
+  local rows, groups, config = {}, {}, {}
+  for _, key in ipairs({ "FullDPS", "TotalDPS", "CombinedDPS", "AverageDamage", "TotalEHP",
+    "PhysicalMaximumHitTaken", "FireMaximumHitTaken", "ColdMaximumHitTaken",
+    "LightningMaximumHitTaken", "ChaosMaximumHitTaken" }) do
+    local value = out[key]
+    if type(value) == "number" then
+      local encoded = value == math.huge and '"inf"' or value == -math.huge and '"-inf"'
+        or value ~= value and '"nan"' or string.format("%.17g", value)
+      rows[#rows + 1] = '"' .. key .. '":' .. encoded
+    end
+  end
+  for index, group in ipairs(build.skillsTab.socketGroupList) do
+    if group.enabled and group.includeInFullDPS then groups[#groups + 1] = index end
+  end
+  for key, value in pairs(build.configTab.input) do
+    local kind = type(value)
+    local encoded
+    if kind == "number" then
+      encoded = value == math.huge and '"inf"' or value == -math.huge and '"-inf"'
+        or value ~= value and '"nan"' or string.format("%.17g", value)
+    elseif kind == "boolean" then
+      encoded = tostring(value)
+    elseif kind == "string" then
+      encoded = '"' .. __pob2_json_escape(value) .. '"'
+    end
+    if encoded then config[#config + 1] = '"' .. __pob2_json_escape(key) .. '":' .. encoded end
+  end
+  local main = build.calcsTab.mainEnv.player.mainSkill
+  local avg = main and main.skillData and main.skillData.showAverage == true
+  local context = string.format(
+    '{"config_set":%d,"skill_set":%d,"item_set":%d,"tree_set":%d,"main_group":%d,"groups":[%s],"config":{%s}}',
+    build.configTab.activeConfigSetId, build.skillsTab.activeSkillSetId, build.itemsTab.activeItemSetId,
+    build.treeTab.activeSpec, build.mainSocketGroup, table.concat(groups, ","),
+    table.concat(config, ","))
+  return '{"stats":{' .. table.concat(rows, ",") .. '},"context":' .. context
+    .. ',"show_average":' .. (avg and "true" or "false") .. '}'
+end
+
 function __pob2_run_calc(reloadXml, includeGroups, includeFlasksOff)
   __pob2_ensure_loaded(reloadXml)
 
@@ -1259,6 +1303,16 @@ async function runCalc(msg) {
   return data;
 }
 
+async function runParity(msg) {
+  await ensureInitialized();
+  if (!msg.xml?.includes('<PathOfBuilding2')) throw new Error('PoB2 XML is required for the baseline comparison.');
+  lastLoadedXmlHash = null;
+  wasmModule.FS.writeFile('/pob2/input.xml', msg.xml);
+  const data = execLuaJson('return __pob2_run_parity()');
+  data.pob2_commit = bundleManifest?.pob2CommitFull || '';
+  return data;
+}
+
 async function runStatWeights(msg) {
   await ensureInitialized();
   const t0 = performance.now();
@@ -1351,6 +1405,8 @@ if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
       } else if (msg.type === 'calc') {
         const data = await runCalc(msg);
         self.postMessage({ id, type: 'result', data, calcMs: data.calc_ms });
+      } else if (msg.type === 'parity') {
+        self.postMessage({ id, type: 'result', data: await runParity(msg) });
       } else if (msg.type === 'stat_weights') {
         const data = await runStatWeights(msg);
         self.postMessage({ id, type: 'result', data, calcMs: data.calc_ms });

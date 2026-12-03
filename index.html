@@ -17,11 +17,11 @@
   <script defer src="js/pob2-boss-matrix.js"></script>
   <script defer src="js/pob2-timeline.js"></script>
   <script defer src="js/pob2-card-export.js"></script>
-  <script defer src="js/live-engine.js?v=20261203"></script>
+  <script defer src="js/live-engine.js?v=parity1"></script>
   <script defer src="js/progression-advisor.js"></script>
   <script defer src="js/autoconfig-ui.js"></script>
   <script defer src="js/sample-build.js"></script>
-  <script defer src="js/workbench.js"></script>
+  <script defer src="js/workbench.js?v=parity1"></script>
   <script defer src="js/app.js?v=20261203"></script>
 </head>
 <body>
@@ -192,6 +192,16 @@
             <button type="button" class="btn btn-secondary btn-sm" id="wbScan" disabled>Analyze all skills</button>
           </div>
           <div id="wbSkillRows"></div>
+        </section>
+        <section class="panel wb-panel" aria-labelledby="wbParityHeading">
+          <h2 id="wbParityHeading">Evidence &amp; Parity</h2>
+          <p class="panel-desc">Compare saved stats with browser and native calculations of the same build and Full DPS selection. Native checks send build XML to the configured worker.</p>
+          <div class="wb-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="wbParity">Compare engines</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="wbEvidence">Trace combat conditions</button>
+          </div>
+          <div id="wbParityResults" aria-live="polite"></div>
+          <div id="wbSwapTrace" aria-live="polite"></div>
         </section>
         <section class="panel wb-panel" aria-labelledby="wbReviewHeading">
           <h2 id="wbReviewHeading">Configuration Review</h2>
@@ -1136,6 +1146,7 @@
     </form>
     <p id="wbSnapshotState" class="panel-desc"></p>
     <div class="wb-actions">
+      <button type="button" class="btn btn-secondary btn-sm" id="wbVerifySnapshot">Verify native reimport</button>
       <button type="button" class="btn btn-primary btn-sm" data-wb-save="copy">Copy PoB2 code</button>
       <button type="button" class="btn btn-secondary btn-sm" data-wb-save="txt">Text (.txt)</button>
       <button type="button" class="btn btn-secondary btn-sm" data-wb-save="xml">XML (.xml)</button>

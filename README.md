@@ -30,6 +30,12 @@ The native API is `POST /api/workbench`. Worker `/health` reports the supported 
 
 Configuration Review covers the encounter type, recent critical hits and self-used skill conditions, imported on-kill assumptions for bosses, and Profane Ground. A Pinnacle boss profile assumes no adds. The recent-crit rule estimates one eligible critical roll per use over four seconds and enables the flag at 90% estimated uptime. Other imported conditions remain in effect. Gear targets use recorded or unambiguous native affix ranges and skip ambiguous hybrids and modified rolls. Full DPS is a theoretical sum of included skills. Support replacements keep the same configuration and Full DPS scope across both scenarios.
 
+### Evidence & Parity
+
+Open **Full DPS & Config** and choose **Compare engines** to recalculate the same build and Full DPS scope in Browser WASM and revision-aligned native Lua. Saved Export shows the stats and scope saved by PoB. Combat profiles and swap trials keep their own displayed revision. A parity verdict requires matching revisions, active sets, effective scalar config inputs, and Full DPS scope. Metrics use a tolerance of 0.1 absolute or 0.01% relative, whichever is larger.
+
+**Trace combat conditions** shows existing AutoConfig evidence alongside the profile's calculated on/off deltas. Applying a ranked swap reruns the profiles and shows changed assumptions and their resulting totals. **Verify native reimport** decodes the generated share code and checks active sets, configuration, Full DPS scope, and reported metrics in a fresh native session.
+
 ## How the In-Browser WASM Engine Works
 
 1. **Instant Static Decode First:** Pasting or uploading a PoB2 code decodes and renders the full Build Codex immediately in JavaScript (`js/pob2-decoder.js`) with zero wait.
