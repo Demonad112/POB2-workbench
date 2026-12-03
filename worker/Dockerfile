@@ -13,6 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       git \
       luajit \
       lua-zlib \
+      lua-dkjson \
       python3 \
     && rm -rf /var/lib/apt/lists/*
 
@@ -31,6 +32,7 @@ RUN python3 /app/transpile_pob2.py "${POB2_DIR}"
 
 COPY autoconfig_engine.lua /app/autoconfig_engine.lua
 COPY headless_calc.lua /app/headless_calc.lua
+COPY native_analysis.lua autoconfig.lua groups_lib.lua /app/
 COPY server.py /app/server.py
 
 EXPOSE 8080

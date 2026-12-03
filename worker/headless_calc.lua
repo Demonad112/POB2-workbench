@@ -64,6 +64,7 @@ dofile("HeadlessWrapper.lua")
 
 local dkjson = require("dkjson")
 local autoconfig = dofile(scriptDir() .. "/autoconfig_engine.lua")
+local nativeAnalysis = dofile(scriptDir() .. "/native_analysis.lua")
 
 -- Native ConfigTab customModsList helper (replaces legacy build.configTab.input.customMods mutations)
 local function withNativeCustomMod(modLine, fn)
@@ -178,6 +179,8 @@ local function handleJsonRequest(req)
   local op = req.op or "calc"
   if op == "calc" then
     return evaluateBuild(req.xml_path, req.what_if_path)
+  elseif op == "native_analysis" then
+    return nativeAnalysis.run(readFile(req.xml_path), req.options or {})
   end
 
   loadXml(req.xml_path)
@@ -244,7 +247,13 @@ if IS_DAEMON then
     end
   end
 else
-  local res = evaluateBuild(os.getenv("POB2_XML_PATH"), os.getenv("POB2_WHAT_IF_PATH"))
+  local res
+  if os.getenv("POB2_ANALYSIS_PATH") then
+    local opts = assert(require("dkjson").decode(readFile(os.getenv("POB2_ANALYSIS_PATH"))))
+    res = nativeAnalysis.run(readFile(os.getenv("POB2_XML_PATH")), opts)
+  else
+    res = evaluateBuild(os.getenv("POB2_XML_PATH"), os.getenv("POB2_WHAT_IF_PATH"))
+  end
   print("__POB2_JSON_START__")
   print(res)
 end

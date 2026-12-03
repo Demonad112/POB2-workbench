@@ -289,9 +289,38 @@ POB2_COMMIT = resolve_pob2_commit(POB2_DIR)
 DAEMON = LuaJitDaemon(POB2_DIR, LUA_DRIVER, BOOT_TIMEOUT, CALC_TIMEOUT)
 
 
-def run_pob2_luajit(xml_text: str, what_if_mods: list) -> dict:
-    """Backward-compatible entry point for /api/calc."""
+def run_pob2_luajit(xml_text: str, what_if_mods: list, options=None) -> dict:
+    """Backward-compatible entry point for /api/calc (supports legacy what_if_mods and opt-in native analysis)."""
+    options = options or {}
+    if options.get("analysis"):
+        return DAEMON.request("native_analysis", xml_text, extra={"options": options})
     return DAEMON.request("calc", xml_text, what_if_mods=what_if_mods)
+
+
+def analysis_options(p):
+    if not p.get("analysis"):
+        return {}
+    auto = p.get("auto_config", False)
+    if auto not in (False, "apply", "suggest"):
+        raise ValueError("Invalid auto_config")
+    full = p.get("full_dps", "export")
+    if full not in ("export", "all", "custom"):
+        raise ValueError("Invalid full_dps")
+    overrides = p.get("overrides", {})
+    if not isinstance(overrides, dict) or len(overrides) > 64 or any(not isinstance(k, str) or not k.isalnum() or type(v) not in (bool, int, float, str) or len(str(v)) > 128 for k,v in overrides.items()):
+        raise ValueError("Invalid overrides")
+    trials = p.get("trials", 10)
+    if type(trials) is not int or not 0 <= trials <= 40:
+        raise ValueError("Invalid trial budget")
+    indices = p.get("full_dps_groups", [])
+    if not isinstance(indices, list) or len(indices) > 100 or any(type(i) is not int or not 1 <= i <= 100 for i in indices):
+        raise ValueError("Invalid group indices")
+    measure = p.get("measure", [])
+    if not isinstance(measure, list) or len(measure) > 5 or any(not isinstance(m, dict) or set(m) != {"key"} or not isinstance(m["key"], str) for m in measure):
+        raise ValueError("Invalid measure list")
+    if p.get("what_if_mods"):
+        raise ValueError("Use the legacy endpoint mode for what-if modifiers")
+    return dict(analysis=True, include_groups=p.get("include_groups") is True, auto_config=auto, catalog=p.get("catalog") is True, trials=trials, overrides=overrides, full_dps=full, full_dps_groups=indices, measure=measure)
 
 
 class WorkerHandler(BaseHTTPRequestHandler):
@@ -353,6 +382,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 "daemon_alive": DAEMON.is_alive(),
                 "daemon_restarts": DAEMON.restarts,
                 "cached_builds": len(DAEMON.cache),
+                "analysis_schema": 2,
                 "autoconfig_endpoints": [
                     "/autoconfig/inspect",
                     "/autoconfig/plan",
@@ -402,7 +432,12 @@ class WorkerHandler(BaseHTTPRequestHandler):
         try:
             if path == "/api/calc":
                 what_if_mods = payload.get("what_if_mods") or []
-                result = run_pob2_luajit(xml_text, what_if_mods)
+                try:
+                    options = analysis_options(payload)
+                except ValueError as exc:
+                    self._send_json(400, {"error": str(exc)})
+                    return
+                result = run_pob2_luajit(xml_text, what_if_mods, options)
                 self._send_json(200, result)
                 return
 
