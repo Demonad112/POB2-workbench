@@ -19,6 +19,7 @@
   <script defer src="js/pob2-card-export.js"></script>
   <script defer src="js/live-engine.js?v=20261203"></script>
   <script defer src="js/progression-advisor.js"></script>
+  <script defer src="js/autoconfig-ui.js"></script>
   <script defer src="js/sample-build.js"></script>
   <script defer src="js/workbench.js"></script>
   <script defer src="js/app.js?v=20261203"></script>
@@ -157,6 +158,7 @@
         <button type="button" role="tab" class="tab-btn is-active" data-tab="overview" aria-selected="true">Overview &amp; Defences</button>
         <button type="button" role="tab" class="tab-btn" data-tab="workbench" aria-selected="false">Full DPS &amp; Config</button>
         <button type="button" role="tab" class="tab-btn" data-tab="advisor" aria-selected="false">Progression Advisor</button>
+        <button type="button" role="tab" class="tab-btn" data-tab="autoconfig" aria-selected="false">AutoConfig Intelligence</button>
         <button type="button" role="tab" class="tab-btn" data-tab="boss" aria-selected="false">Boss Readiness</button>
         <button type="button" role="tab" class="tab-btn" data-tab="skills" aria-selected="false">Skills &amp; Optimizer</button>
         <button type="button" role="tab" class="tab-btn" data-tab="gear" aria-selected="false">Gear Workbench</button>
@@ -628,6 +630,141 @@
             <h2>Build Notes</h2>
           </div>
           <pre id="buildNotes" class="notes-block"></pre>
+        </div>
+      </div>
+
+
+      <!-- TAB: AUTOCONFIG INTELLIGENCE -->
+      <div class="tab-panel" id="tab-autoconfig" role="tabpanel" hidden>
+        <div class="forge-panel">
+          <div class="panel-head">
+            <div>
+              <h2>PoB2 AutoConfig Intelligence</h2>
+              <p class="panel-desc">Evidence-driven native LuaJIT configuration audit. Preserves imported <code>ConfigSet #1</code> and all <code>quest*</code> inputs while generating 5 calibrated native <code>ConfigSet</code> profiles.</p>
+            </div>
+            <div class="ac-header-actions">
+              <button type="button" class="btn btn-primary" id="btnAutoConfigRun">Analyze &amp; Compare 5 Profiles</button>
+              <button type="button" class="btn btn-secondary" id="btnAutoConfigApply">Apply Active Profile</button>
+              <button type="button" class="btn btn-secondary" id="btnAutoConfigExport">Export Native ConfigSets</button>
+              <button type="button" class="btn btn-ghost" id="btnAutoConfigResetLocks">Reset Locks</button>
+            </div>
+          </div>
+          <div id="autoconfigStatus" class="ac-status-bar" hidden></div>
+          <div id="autoconfigFullDpsAudit" class="ac-audit-banner" hidden></div>
+        </div>
+
+        <div class="forge-panel">
+          <div class="panel-head">
+            <h3>5-Profile Comparison vs. Imported ConfigSet #1</h3>
+            <span class="panel-note">Click any profile row to inspect its decisions and lock overrides</span>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Profile</th>
+                  <th class="num">Combined DPS</th>
+                  <th class="num">DPS &Delta;</th>
+                  <th class="num">Total EHP</th>
+                  <th class="num">EHP &Delta;</th>
+                  <th class="num">Phys Max Hit</th>
+                  <th class="num">Conflicts</th>
+                </tr>
+              </thead>
+              <tbody id="autoconfigCompareTableBody">
+                <tr><td colspan="7" class="panel-note">Click &ldquo;Analyze &amp; Compare 5 Profiles&rdquo; to run native LuaJIT evaluation.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="forge-panel">
+          <div class="panel-head">
+            <div>
+              <h3 id="autoconfigSelectedTitle">AutoConfig &mdash; Sustained Boss</h3>
+              <p id="autoconfigSelectedDesc" class="panel-note">Inspect per-variable relevance, evidence provenance, and lock overrides.</p>
+            </div>
+            <div id="autoconfigProfileTabs" class="mode-switch" role="group" aria-label="AutoConfig profile selector">
+              <button type="button" class="mode-btn" data-ac-profile="baseline">Baseline</button>
+              <button type="button" class="mode-btn" data-ac-profile="mapping">Mapping</button>
+              <button type="button" class="mode-btn is-active" data-ac-profile="sustained_boss">Sustained Boss</button>
+              <button type="button" class="mode-btn" data-ac-profile="burst">Burst</button>
+              <button type="button" class="mode-btn" data-ac-profile="defensive">Defensive</button>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Config Variable</th>
+                  <th>Status</th>
+                  <th>Imported</th>
+                  <th>Planned</th>
+                  <th>Confidence</th>
+                  <th>Evidence &amp; Rationale</th>
+                  <th>User Lock / Override</th>
+                </tr>
+              </thead>
+              <tbody id="autoconfigDecisionsBody">
+                <tr><td colspan="7" class="panel-note">Run AutoConfig analysis to inspect variable decisions.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="forge-panel">
+          <div class="panel-head">
+            <h3>Per-Setting Leave-One-Out Impact</h3>
+            <span class="panel-note">Isolated DPS, EHP, and Phys Max Hit delta contributed by each active setting</span>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Setting</th>
+                  <th>Value</th>
+                  <th class="num">DPS Impact</th>
+                  <th class="num">EHP Impact</th>
+                  <th class="num">Phys Max Hit &Delta;</th>
+                </tr>
+              </thead>
+              <tbody id="autoconfigDeltasBody">
+                <tr><td colspan="5" class="panel-note">Run comparison to compute per-setting deltas.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="autoconfigApplyWrap" class="forge-panel" hidden>
+          <div class="panel-head">
+            <h3>Applied Profile &mdash; Active Socket Group Recalculation</h3>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Skill</th>
+                  <th class="num">Total DPS</th>
+                  <th class="num">Combined DPS</th>
+                  <th class="num">Avg Hit</th>
+                  <th class="num">Speed</th>
+                </tr>
+              </thead>
+              <tbody id="autoconfigApplyGroupsBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="autoconfigExportWrap" class="forge-panel" hidden>
+          <div class="panel-head">
+            <h3>Exported PoB2 Share Code (Native ConfigSets Preserved)</h3>
+            <div class="ac-header-actions">
+              <button type="button" class="btn btn-primary btn-sm" id="btnAutoConfigCopyCode">Copy Share Code</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnAutoConfigDownloadXml">Download .xml</button>
+            </div>
+          </div>
+          <textarea id="autoconfigExportCode" class="code-textarea" rows="3" readonly spellcheck="false"></textarea>
         </div>
       </div>
 

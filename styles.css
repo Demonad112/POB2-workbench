@@ -2566,6 +2566,37 @@ code {
   cursor: not-allowed;
 }
 
+/* AutoConfig Intelligence Review UI */
+.ac-header-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.ac-status-bar { margin-top: 0.75rem; padding: 0.6rem 0.85rem; border-radius: 4px; background: var(--surface-raised); border: 1px solid var(--border-hairline); font-family: var(--font-mono); font-size: 0.78rem; }
+.ac-status-bar.is-error { border-color: #c94a4a; color: #ff8a8a; }
+.ac-audit-banner { margin-top: 0.75rem; padding: 0.75rem 0.9rem; border-radius: 4px; font-size: 0.82rem; border: 1px solid var(--border-hairline); }
+.ac-audit-banner.is-warning { background: rgba(212, 138, 42, 0.12); border-color: rgba(212, 138, 42, 0.45); }
+.ac-audit-banner.is-ok { background: rgba(58, 168, 118, 0.1); border-color: rgba(58, 168, 118, 0.35); }
+.ac-audit-chips { display: flex; flex-wrap: wrap; gap: 0.65rem; margin-top: 0.4rem; font-size: 0.76rem; color: var(--ink-muted); }
+.ac-badge { display: inline-block; padding: 0.12rem 0.45rem; border-radius: 3px; font-family: var(--font-mono); font-size: 0.7rem; font-weight: 600; text-transform: uppercase; }
+.ac-badge-enable { background: rgba(58, 168, 118, 0.2); color: #6ce0a8; border: 1px solid rgba(58, 168, 118, 0.4); }
+.ac-badge-disable { background: rgba(201, 74, 74, 0.18); color: #f28b82; border: 1px solid rgba(201, 74, 74, 0.4); }
+.ac-badge-native { background: rgba(114, 159, 207, 0.18); color: #9ec5f0; border: 1px solid rgba(114, 159, 207, 0.4); }
+.ac-badge-cond { background: rgba(212, 165, 58, 0.18); color: #f0cf7b; border: 1px solid rgba(212, 165, 58, 0.4); }
+.ac-badge-conflict { background: rgba(224, 96, 48, 0.22); color: #ffab80; border: 1px solid rgba(224, 96, 48, 0.45); }
+.ac-badge-unknown { background: rgba(150, 150, 160, 0.15); color: var(--ink-muted); border: 1px solid var(--border-hairline); }
+.ac-profile-select-btn { background: none; border: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer; text-align: left; padding: 0; }
+.ac-profile-select-btn:hover { color: var(--accent-gold); text-decoration: underline; }
+.ac-profile-row.is-selected { background: rgba(212, 165, 58, 0.1); }
+.ac-var-label { font-weight: 500; }
+.ac-var-key { font-size: 0.72rem; color: var(--ink-muted); }
+.ac-evidence-tip { cursor: help; color: var(--accent-gold); font-size: 0.76rem; font-weight: 500; border-bottom: 1px dotted var(--accent-gold); }
+.ac-reason-line { font-size: 0.74rem; color: var(--ink-muted); margin-top: 0.2rem; max-width: 340px; }
+.ac-override-cell { white-space: nowrap; }
+.ac-lock-ctl { display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.74rem; margin-right: 0.4rem; cursor: pointer; }
+.ac-val-select, .ac-val-input { background: var(--surface-base); color: var(--ink-primary); border: 1px solid var(--border-hairline); border-radius: 3px; padding: 0.18rem 0.35rem; font-family: var(--font-mono); font-size: 0.75rem; width: 78px; }
+.ac-row-locked { background: rgba(114, 159, 207, 0.08); }
+.ac-conf { font-family: var(--font-mono); font-size: 0.72rem; text-transform: uppercase; }
+.ac-conf-high { color: #6ce0a8; }
+.ac-conf-medium { color: #f0cf7b; }
+.ac-conf-low { color: var(--ink-muted); }
+
 /* Full DPS, Configuration Review and swap rankings */
 .topbar-controls[hidden] { display: none; }
 .wb-rank-progress:not(:empty) { margin-top: .65rem; }
