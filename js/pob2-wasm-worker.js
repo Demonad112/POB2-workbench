@@ -391,28 +391,63 @@ function __pob2_run_calc(reloadXml, includeGroups, includeFlasksOff)
   local groupsJson = {}
   if includeGroups then
     local socketGroups = build.skillsTab.socketGroupList or {}
+    local calcFunc = build.calcsTab:GetMiscCalculator()
     for idx, sg in ipairs(socketGroups) do
       if sg.enabled and sg.displaySkillList and #sg.displaySkillList > 0 then
-        local active = sg.displaySkillList[1]
-        local calcFunc = build.calcsTab:GetMiscCalculator()
-        local gOut = calcFunc({ mainSocketGroup = idx }) or {}
-        local showAvg = (active.activeEffect and active.activeEffect.grantedEffect and active.activeEffect.grantedEffect.statSet and active.activeEffect.grantedEffect.statSet.showAverage) or false
-        local skillName = (active.activeEffect and active.activeEffect.grantedEffect and active.activeEffect.grantedEffect.name) or sg.label or ("Group " .. idx)
-        table.insert(groupsJson, string.format(
-          '{"group":%d,"skill":"%s","total_dps":%.2f,"combined_dps":%.2f,"average_damage":%.2f,"speed":%.3f,"show_average":%s}',
-          idx,
-          __pob2_json_escape(skillName),
-          __pob2_num(gOut.TotalDPS),
-          __pob2_num(gOut.CombinedDPS or gOut.TotalDPS),
-          __pob2_num(gOut.AverageDamage),
-          __pob2_num(gOut.Speed),
-          showAvg and "true" or "false"
-        ))
+        local oldActive = sg.mainActiveSkill
+        local subCount = #sg.displaySkillList
+        for aIdx, active in ipairs(sg.displaySkillList) do
+          sg.mainActiveSkill = aIdx
+          local gOut = calcFunc({ mainSocketGroup = idx }) or {}
+          local showAvg = (active.activeEffect and active.activeEffect.grantedEffect and active.activeEffect.grantedEffect.statSet and active.activeEffect.grantedEffect.statSet.showAverage) or false
+          local skillName = (active.activeEffect and active.activeEffect.grantedEffect and active.activeEffect.grantedEffect.name) or sg.label or ("Group " .. idx)
+          table.insert(groupsJson, string.format(
+            '{"group":%d,"active":%d,"sub_count":%d,"skill":"%s","total_dps":%.2f,"combined_dps":%.2f,"average_damage":%.2f,"speed":%.3f,"show_average":%s}',
+            idx,
+            aIdx,
+            subCount,
+            __pob2_json_escape(skillName),
+            __pob2_num(gOut.TotalDPS),
+            __pob2_num(gOut.CombinedDPS or gOut.TotalDPS),
+            __pob2_num(gOut.AverageDamage),
+            __pob2_num(gOut.Speed),
+            showAvg and "true" or "false"
+          ))
+        end
+        sg.mainActiveSkill = oldActive
       end
     end
   end
 
+  local basePhys = __pob2_num(out.PhysicalMaximumHitTaken)
+  local baseChaos = __pob2_num(out.ChaosMaximumHitTaken)
+  local function evalWhatIf(label, modText, isCombined)
+    local prevCustom = build.configTab.input.customMods or ''
+    build.configTab.input.customMods = prevCustom .. '\\n' .. modText
+    build.configTab:BuildModList()
+    build.buildFlag = true
+    runCallback('OnFrame')
+    local wOut = build.calcsTab.mainOutput or {}
+    local newDps = __pob2_num(wOut.CombinedDPS or wOut.TotalDPS)
+    local newEhp = __pob2_num(wOut.TotalEHP)
+    local newPhys = __pob2_num(wOut.PhysicalMaximumHitTaken)
+    local newChaos = __pob2_num(wOut.ChaosMaximumHitTaken)
+    local dpsPct = baseCombined > 0 and ((newDps - baseCombined) / baseCombined * 100) or 0
+    local ehpPct = baseEhp > 0 and ((newEhp - baseEhp) / baseEhp * 100) or 0
+    local physPct = basePhys > 0 and ((newPhys - basePhys) / basePhys * 100) or 0
+    local chaosPct = baseChaos > 0 and ((newChaos - baseChaos) / baseChaos * 100) or 0
+    build.configTab.input.customMods = prevCustom
+    build.configTab:BuildModList()
+    build.buildFlag = true
+    runCallback('OnFrame')
+    return string.format(
+      '{"label":"%s","combined":%s,"new_dps":%.2f,"new_ehp":%.2f,"dps_delta_pct":%.2f,"ehp_delta_pct":%.2f,"phys_max_hit_delta_pct":%.2f,"chaos_max_hit_delta_pct":%.2f}',
+      __pob2_json_escape(label), isCombined and "true" or "false", newDps, newEhp, dpsPct, ehpPct, physPct, chaosPct
+    )
+  end
+
   local whatIfJson = {}
+  local whatIfLines = {}
   local wf = io.open('/pob2/what_if.txt', 'r')
   local whatIfRaw = wf and wf:read('*a') or ''
   if wf then wf:close() end
@@ -420,25 +455,16 @@ function __pob2_run_calc(reloadXml, includeGroups, includeFlasksOff)
     for line in whatIfRaw:gmatch('[^\\r\\n]+') do
       local modLine = line:match('^%s*(.-)%s*$')
       if modLine ~= '' then
-        local prevCustom = build.configTab.input.customMods or ''
-        build.configTab.input.customMods = prevCustom .. '\\n' .. modLine
-        build.configTab:BuildModList()
-        build.buildFlag = true
-        runCallback('OnFrame')
-        local wOut = build.calcsTab.mainOutput or {}
-        local newDps = __pob2_num(wOut.CombinedDPS or wOut.TotalDPS)
-        local newEhp = __pob2_num(wOut.TotalEHP)
-        local dpsPct = baseCombined > 0 and ((newDps - baseCombined) / baseCombined * 100) or 0
-        local ehpPct = baseEhp > 0 and ((newEhp - baseEhp) / baseEhp * 100) or 0
-        table.insert(whatIfJson, string.format(
-          '{"label":"%s","new_dps":%.2f,"new_ehp":%.2f,"dps_delta_pct":%.2f,"ehp_delta_pct":%.2f}',
-          __pob2_json_escape(modLine), newDps, newEhp, dpsPct, ehpPct
-        ))
-        build.configTab.input.customMods = prevCustom
-        build.configTab:BuildModList()
-        build.buildFlag = true
-        runCallback('OnFrame')
+        table.insert(whatIfLines, modLine)
+        table.insert(whatIfJson, evalWhatIf(modLine, modLine, false))
       end
+    end
+    if #whatIfLines >= 2 then
+      table.insert(whatIfJson, evalWhatIf(
+        string.format('All %d modifiers combined', #whatIfLines),
+        table.concat(whatIfLines, '\\n'),
+        true
+      ))
     end
   end
 

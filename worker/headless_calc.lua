@@ -174,44 +174,71 @@ local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff)
   local calcFunc = build.calcsTab:GetMiscCalculator()
   for idx, sg in ipairs(socketGroups) do
     if sg.enabled ~= false and sg.displaySkillList and #sg.displaySkillList > 0 then
-      local active = sg.displaySkillList[1]
-      local gOut = calcFunc({ mainSocketGroup = idx }) or {}
-      local showAvg = (active.activeEffect and active.activeEffect.grantedEffect and active.activeEffect.grantedEffect.statSet and active.activeEffect.grantedEffect.statSet.showAverage) or false
-      local skillName = (active.activeEffect and active.activeEffect.grantedEffect and active.activeEffect.grantedEffect.name) or sg.label or ("Group " .. idx)
-      groups[#groups + 1] = {
-        group = idx,
-        skill = tostring(skillName),
-        total_dps = math.floor(numOrZero(gOut.TotalDPS) * 100 + 0.5) / 100,
-        combined_dps = math.floor(numOrZero(gOut.CombinedDPS or gOut.TotalDPS) * 100 + 0.5) / 100,
-        average_damage = math.floor(numOrZero(gOut.AverageDamage) * 100 + 0.5) / 100,
-        speed = math.floor(numOrZero(gOut.Speed) * 1000 + 0.5) / 1000,
-        show_average = showAvg and true or false,
-      }
+      local oldActive = sg.mainActiveSkill
+      for aIdx, active in ipairs(sg.displaySkillList) do
+        sg.mainActiveSkill = aIdx
+        local gOut = calcFunc({ mainSocketGroup = idx }) or {}
+        local showAvg = (active.activeEffect and active.activeEffect.grantedEffect and active.activeEffect.grantedEffect.statSet and active.activeEffect.grantedEffect.statSet.showAverage) or false
+        local skillName = (active.activeEffect and active.activeEffect.grantedEffect and active.activeEffect.grantedEffect.name) or sg.label or ("Group " .. idx)
+        groups[#groups + 1] = {
+          group = idx,
+          active = aIdx,
+          sub_count = #sg.displaySkillList,
+          skill = tostring(skillName),
+          total_dps = math.floor(numOrZero(gOut.TotalDPS) * 100 + 0.5) / 100,
+          combined_dps = math.floor(numOrZero(gOut.CombinedDPS or gOut.TotalDPS) * 100 + 0.5) / 100,
+          average_damage = math.floor(numOrZero(gOut.AverageDamage) * 100 + 0.5) / 100,
+          speed = math.floor(numOrZero(gOut.Speed) * 1000 + 0.5) / 1000,
+          show_average = showAvg and true or false,
+        }
+      end
+      sg.mainActiveSkill = oldActive
     end
   end
 
+  local basePhys = numOrZero(out.PhysicalMaximumHitTaken)
+  local baseChaos = numOrZero(out.ChaosMaximumHitTaken)
+  local function evalWhatIf(label, modText, isCombined)
+    return withNativeCustomMod(modText, function()
+      local wOut = build.calcsTab.mainOutput or {}
+      local newDps = numOrZero(wOut.CombinedDPS or wOut.TotalDPS)
+      local newEhp = numOrZero(wOut.TotalEHP)
+      local newPhys = numOrZero(wOut.PhysicalMaximumHitTaken)
+      local newChaos = numOrZero(wOut.ChaosMaximumHitTaken)
+      local dpsPct = baseCombined > 0 and ((newDps - baseCombined) / baseCombined * 100) or 0
+      local ehpPct = baseEhp > 0 and ((newEhp - baseEhp) / baseEhp * 100) or 0
+      local physPct = basePhys > 0 and ((newPhys - basePhys) / basePhys * 100) or 0
+      local chaosPct = baseChaos > 0 and ((newChaos - baseChaos) / baseChaos * 100) or 0
+      return {
+        label = label,
+        combined = isCombined and true or false,
+        new_dps = math.floor(newDps * 100 + 0.5) / 100,
+        new_ehp = math.floor(newEhp * 100 + 0.5) / 100,
+        dps_delta_pct = math.floor(dpsPct * 100 + 0.5) / 100,
+        ehp_delta_pct = math.floor(ehpPct * 100 + 0.5) / 100,
+        phys_max_hit_delta_pct = math.floor(physPct * 100 + 0.5) / 100,
+        chaos_max_hit_delta_pct = math.floor(chaosPct * 100 + 0.5) / 100,
+      }
+    end)
+  end
+
   local whatIfResults = {}
+  local whatIfLines = {}
   local whatIfRaw = readFile(whatIfPath)
   if whatIfRaw ~= "" then
     for line in whatIfRaw:gmatch("[^\r\n]+") do
       local modLine = line:match("^%s*(.-)%s*$")
       if modLine ~= "" then
-        local wRes = withNativeCustomMod(modLine, function()
-          local wOut = build.calcsTab.mainOutput or {}
-          local newDps = numOrZero(wOut.CombinedDPS or wOut.TotalDPS)
-          local newEhp = numOrZero(wOut.TotalEHP)
-          local dpsPct = baseCombined > 0 and ((newDps - baseCombined) / baseCombined * 100) or 0
-          local ehpPct = baseEhp > 0 and ((newEhp - baseEhp) / baseEhp * 100) or 0
-          return {
-            label = modLine,
-            new_dps = math.floor(newDps * 100 + 0.5) / 100,
-            new_ehp = math.floor(newEhp * 100 + 0.5) / 100,
-            dps_delta_pct = math.floor(dpsPct * 100 + 0.5) / 100,
-            ehp_delta_pct = math.floor(ehpPct * 100 + 0.5) / 100,
-          }
-        end)
-        whatIfResults[#whatIfResults + 1] = wRes
+        whatIfLines[#whatIfLines + 1] = modLine
+        whatIfResults[#whatIfResults + 1] = evalWhatIf(modLine, modLine, false)
       end
+    end
+    if #whatIfLines >= 2 then
+      whatIfResults[#whatIfResults + 1] = evalWhatIf(
+        string.format("All %d modifiers combined", #whatIfLines),
+        table.concat(whatIfLines, "\n"),
+        true
+      )
     end
   end
 

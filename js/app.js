@@ -1839,7 +1839,10 @@
         const res = await PoB2LiveEngine.testConnection(PoB2LiveEngine.HOSTED_RENDER_ENDPOINT || 'https://pob2-workbench-worker.onrender.com', '');
         if (res.ok) {
           resEl.style.color = '#8ee0b2';
-          resEl.textContent = `Render LuaJIT Online: ${res.data?.engine || 'PathOfBuilding-PoE2'} (status: ${res.data?.status || 'ok'})`;
+          const d = res.data || {};
+          const commits = [d.pob2_commit_short && `calc:${d.pob2_commit_short}`, d.workbench_pob2_commit && `wb:${String(d.workbench_pob2_commit).slice(0, 7)}`].filter(Boolean).join(' · ');
+          const warm = d.daemon_alive || d.workbench_daemon_alive ? 'warm' : 'idle';
+          resEl.textContent = `Render LuaJIT Online: ${d.engine || 'PathOfBuilding-PoE2'} (${commits || 'ok'} · daemon ${warm} · cache ${d.cached_builds ?? 0})`;
         } else {
           resEl.style.color = '#f4a4a1';
           resEl.textContent = res.error;
@@ -1875,7 +1878,9 @@
         const res = await PoB2LiveEngine.testConnection($('engineEndpointInput').value, $('engineTokenInput').value);
         if (res.ok) {
           resEl.style.color = '#8ee0b2';
-          resEl.textContent = `Connected: ${res.data?.engine || 'PoB2 Worker'} (status: ${res.data?.status || 'ok'})`;
+          const d = res.data || {};
+          const commits = [d.pob2_commit_short && `calc:${d.pob2_commit_short}`, d.workbench_pob2_commit && `wb:${String(d.workbench_pob2_commit).slice(0, 7)}`].filter(Boolean).join(' · ');
+          resEl.textContent = `Connected: ${d.engine || 'PoB2 Worker'} (${commits || d.status || 'ok'} · cache ${d.cached_builds ?? 0})`;
         } else {
           resEl.style.color = '#f4a4a1';
           resEl.textContent = res.error;
@@ -1936,7 +1941,7 @@
                 .map(
                   (g) => `
                 <tr>
-                  <td class="num">${g.group}</td>
+                  <td class="num">${g.sub_count > 1 && g.active ? `${g.group}.${g.active}` : g.group}</td>
                   <td><strong>${escapeHtml(g.skill)}</strong></td>
                   <td><span class="tag-chip ${g.show_average ? 'tag-mode' : 'tag-safe'}">${g.show_average ? 'Per-Use (showAverage)' : 'Sustained'}</span></td>
                   <td class="num">${fmtCompact(g.total_dps)}</td>
@@ -1970,8 +1975,8 @@
                 .map(
                   (w) => `
                 <div class="diag-item sev-${w.dps_delta_pct >= 0 ? 'ok' : 'warning'}">
-                  <div class="diag-title">${escapeHtml(w.label)}</div>
-                  <div class="diag-detail">DPS: ${w.dps_delta_pct >= 0 ? '+' : ''}${Number(w.dps_delta_pct).toFixed(2)}% (${fmtCompact(w.new_dps)}) · EHP: ${w.ehp_delta_pct >= 0 ? '+' : ''}${Number(w.ehp_delta_pct).toFixed(2)}% (${fmtCompact(w.new_ehp)})</div>
+                  <div class="diag-title">${w.combined ? '<span class="tag-chip tag-mode" style="margin-right:0.4rem">Combined</span>' : ''}${escapeHtml(w.label)}</div>
+                  <div class="diag-detail">DPS: ${w.dps_delta_pct >= 0 ? '+' : ''}${Number(w.dps_delta_pct).toFixed(2)}% (${fmtCompact(w.new_dps)}) · EHP: ${w.ehp_delta_pct >= 0 ? '+' : ''}${Number(w.ehp_delta_pct).toFixed(2)}% (${fmtCompact(w.new_ehp)})${Number.isFinite(w.phys_max_hit_delta_pct) ? ` · Phys Max: ${w.phys_max_hit_delta_pct >= 0 ? '+' : ''}${Number(w.phys_max_hit_delta_pct).toFixed(2)}%` : ''}${Number.isFinite(w.chaos_max_hit_delta_pct) ? ` · Chaos Max: ${w.chaos_max_hit_delta_pct >= 0 ? '+' : ''}${Number(w.chaos_max_hit_delta_pct).toFixed(2)}%` : ''}</div>
                 </div>`
                 )
                 .join('')
@@ -1986,6 +1991,18 @@
           btn.disabled = false;
           btn.textContent = origLabel;
         }
+      });
+    }
+
+    if ($('whatIfInput')) {
+      try {
+        const savedWhatIf = localStorage.getItem('pob2_studio_whatif_v1');
+        if (savedWhatIf) $('whatIfInput').value = savedWhatIf;
+      } catch (_) {}
+      $('whatIfInput').addEventListener('input', (e) => {
+        try {
+          localStorage.setItem('pob2_studio_whatif_v1', e.target.value);
+        } catch (_) {}
       });
     }
 

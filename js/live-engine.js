@@ -246,6 +246,8 @@
       { key: 'EnergyShield', label: 'Energy Shield' },
       { key: 'PhysicalMaximumHitTaken', label: 'Phys Max Hit' },
       { key: 'FireMaximumHitTaken', label: 'Fire Max Hit' },
+      { key: 'ColdMaximumHitTaken', label: 'Cold Max Hit' },
+      { key: 'LightningMaximumHitTaken', label: 'Lightning Max Hit' },
       { key: 'ChaosMaximumHitTaken', label: 'Chaos Max Hit' },
     ];
     return keys.map(({ key, label }) => {
