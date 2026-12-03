@@ -530,6 +530,16 @@
           </div>
 
           <div class="what-if-row">
+            <div class="what-if-presets" id="whatIfPresets" aria-label="Quick What-If modifier presets">
+              <span class="what-if-presets-label">Quick add:</span>
+              <button type="button" class="chip-btn" data-whatif="+20% to Chaos Resistance">+20% Chaos Res</button>
+              <button type="button" class="chip-btn" data-whatif="+30% to Critical Damage Bonus">+30% Crit Dmg</button>
+              <button type="button" class="chip-btn" data-whatif="20% more Attack Speed">20% More Atk Spd</button>
+              <button type="button" class="chip-btn" data-whatif="20% more Spell Damage">20% More Spell Dmg</button>
+              <button type="button" class="chip-btn" data-whatif="+300 to maximum Energy Shield">+300 Max ES</button>
+              <button type="button" class="chip-btn" data-whatif="+200 to maximum Life">+200 Max Life</button>
+              <button type="button" class="chip-btn chip-btn-muted" id="btnClearWhatIf">Clear</button>
+            </div>
             <label for="whatIfInput" class="sr-only">What-If custom modifiers (one per line)</label>
             <textarea id="whatIfInput" class="code-textarea" rows="2" spellcheck="false" placeholder="Optional What-If modifiers (one per line), e.g.:
 +20% to Chaos Resistance
@@ -538,6 +548,13 @@
           <div id="liveEngineError" class="error-banner" role="alert" hidden></div>
 
           <div id="liveEngineResults" class="live-results-wrap" hidden>
+            <div class="live-results-toolbar">
+              <span id="liveCalcMeta" class="panel-note"></span>
+              <div class="export-actions" style="margin-top:0">
+                <button type="button" class="btn btn-secondary btn-sm" id="btnCopyLiveMd">Copy Live Summary (MD)</button>
+                <span id="liveCopyStatus" class="copy-status" role="status"></span>
+              </div>
+            </div>
             <div class="sub-section">
               <h3>Live Per-Skill <code>--groups</code> Breakdown (Sustained vs. Per-Use)</h3>
               <div class="table-scroll">
@@ -567,6 +584,11 @@
                 <h3>What-If Modifier Gains</h3>
                 <div id="liveWhatIfList" class="diag-list"></div>
               </div>
+            </div>
+
+            <div id="liveFlasksOffWrap" class="sub-section" style="margin-top:1rem" hidden>
+              <h3>Flasks &amp; Charms OFF Stress-Test <span class="panel-note" style="font-weight:400;margin-left:0.4rem">Unpadded baseline vs. live active flasks/charms</span></h3>
+              <div id="liveFlasksOffGrid" class="metrics-grid"></div>
             </div>
           </div>
         </div>

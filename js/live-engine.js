@@ -225,10 +225,10 @@
       return { ok: true, data: { engine: 'In-Browser PoB2 WASM Engine (Lua 5.2)', status: workerReady ? 'ready' : 'standby' } };
     }
     try {
-      const res = await fetch(`${ep}/health`, {
+      const res = await fetchWithTimeout(`${ep}/health`, {
         method: 'GET',
         headers: tk ? { Authorization: `Bearer ${tk}` } : {},
-      });
+      }, 65000);
       if (!res.ok) {
         return { ok: false, error: `Worker returned HTTP ${res.status}` };
       }

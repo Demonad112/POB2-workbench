@@ -1842,7 +1842,9 @@
           const d = res.data || {};
           const commits = [d.pob2_commit_short && `calc:${d.pob2_commit_short}`, d.workbench_pob2_commit && `wb:${String(d.workbench_pob2_commit).slice(0, 7)}`].filter(Boolean).join(' · ');
           const warm = d.daemon_alive || d.workbench_daemon_alive ? 'warm' : 'idle';
-          resEl.textContent = `Render LuaJIT Online: ${d.engine || 'PathOfBuilding-PoE2'} (${commits || 'ok'} · daemon ${warm} · cache ${d.cached_builds ?? 0})`;
+          const hits = Number.isFinite(d.cache_hits) ? ` (${d.cache_hits} hits)` : '';
+          const up = Number.isFinite(d.uptime_sec) ? ` · up ${Math.floor(d.uptime_sec / 60)}m` : '';
+          resEl.textContent = `Render LuaJIT Online: ${d.engine || 'PathOfBuilding-PoE2'} (${commits || 'ok'} · daemon ${warm} · cache ${d.cached_builds ?? 0}${hits}${up})`;
         } else {
           resEl.style.color = '#f4a4a1';
           resEl.textContent = res.error;
@@ -1887,6 +1889,8 @@
         }
       });
     }
+
+    let lastLiveCalcData = null;
 
     if ($('btnRunLiveCalc')) {
       $('btnRunLiveCalc').addEventListener('click', async () => {
@@ -1982,6 +1986,48 @@
                 .join('')
             : '<div class="diag-item sev-info"><div class="diag-detail" style="margin-top:0">Add custom modifier lines above and click Run Live Calc to test exact PoB2 What-If gains.</div></div>';
 
+          lastLiveCalcData = data;
+          if ($('liveCalcMeta')) {
+            const modeLabel = PoB2LiveEngine.getMode() === 'http' ? 'Native LuaJIT HTTP Worker' : 'In-Browser WASM Engine';
+            $('liveCalcMeta').textContent = `Calculated via ${modeLabel} · ${groups.length} skill row${groups.length === 1 ? '' : 's'}${whatIfs.length ? ` · ${whatIfs.length} What-If result${whatIfs.length === 1 ? '' : 's'}` : ''}`;
+          }
+
+          // Render Flasks & Charms OFF stress-test strip
+          const foWrap = $('liveFlasksOffWrap');
+          const foGrid = $('liveFlasksOffGrid');
+          if (foWrap && foGrid) {
+            const fo = data.flasks_off_defences;
+            const liveDef = data.defences_live || {};
+            if (fo && Object.keys(fo).length) {
+              foWrap.hidden = false;
+              const foKeys = [
+                { key: 'TotalEHP', label: 'Total EHP (Off)' },
+                { key: 'PhysicalMaximumHitTaken', label: 'Phys Max (Off)' },
+                { key: 'FireMaximumHitTaken', label: 'Fire Max (Off)' },
+                { key: 'ColdMaximumHitTaken', label: 'Cold Max (Off)' },
+                { key: 'LightningMaximumHitTaken', label: 'Light Max (Off)' },
+                { key: 'ChaosMaximumHitTaken', label: 'Chaos Max (Off)' },
+              ];
+              foGrid.innerHTML = foKeys
+                .map(({ key, label }) => {
+                  const onVal = Number(liveDef[key] || 0);
+                  const offVal = Number(fo[key] || 0);
+                  const pct = onVal > 0 ? ((offVal - onVal) / onVal) * 100 : 0;
+                  const sign = pct > 0 ? '+' : '';
+                  const color = pct <= -20 ? '#f4a4a1' : pct < -2 ? '#f0cf7b' : '#8ee0b2';
+                  return `
+                  <div class="metric-box">
+                    <div class="k">${escapeHtml(label)}</div>
+                    <div class="v">${fmtCompact(offVal)}</div>
+                    <div class="s" style="color:${color}">vs On: ${sign}${pct.toFixed(1)}%</div>
+                  </div>`;
+                })
+                .join('');
+            } else {
+              foWrap.hidden = true;
+            }
+          }
+
           setTimeout(() => updateLiveProgress(null), 1200);
         } catch (err) {
           updateLiveProgress(null);
@@ -2003,6 +2049,82 @@
         try {
           localStorage.setItem('pob2_studio_whatif_v1', e.target.value);
         } catch (_) {}
+      });
+    }
+
+    if ($('whatIfPresets') && $('whatIfInput')) {
+      $('whatIfPresets').addEventListener('click', (e) => {
+        const btn = e.target.closest('button');
+        if (!btn) return;
+        const input = $('whatIfInput');
+        if (btn.id === 'btnClearWhatIf') {
+          input.value = '';
+          input.dispatchEvent(new Event('input'));
+          input.focus();
+          return;
+        }
+        const mod = btn.dataset.whatif;
+        if (!mod) return;
+        const lines = input.value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        if (!lines.includes(mod)) {
+          lines.push(mod);
+          input.value = lines.join('\n');
+          input.dispatchEvent(new Event('input'));
+        }
+        input.focus();
+      });
+    }
+
+    if ($('btnCopyLiveMd')) {
+      $('btnCopyLiveMd').addEventListener('click', async () => {
+        if (!lastLiveCalcData || !currentBuild) return;
+        const { fmtCompact, fmtNum } = PoB2Optimizer;
+        const lines = [
+          `## Live PoB2 Calculation — ${currentBuild.build_name || currentBuild.ascendancy || currentBuild.class_name || 'Build'}`,
+          '',
+          '### Per-Skill `--groups` Breakdown',
+          '| Grp | Skill | Type | TotalDPS | CombinedDPS | Avg Hit | Speed |',
+          '| --- | --- | --- | ---: | ---: | ---: | ---: |',
+          ...(lastLiveCalcData.groups || []).map((g) => {
+            const grp = g.sub_count > 1 && g.active ? `${g.group}.${g.active}` : String(g.group);
+            const typ = g.show_average ? 'Per-Use' : 'Sustained';
+            return `| ${grp} | ${g.skill} | ${typ} | ${fmtCompact(g.total_dps)} | ${fmtCompact(g.combined_dps)} | ${fmtNum(g.average_damage, 0)} | ${fmtNum(g.speed, 2)}/s |`;
+          }),
+        ];
+        if (lastLiveCalcData.defences_live) {
+          const deltas = PoB2LiveEngine.computeLiveVsXmlDeltas(currentBuild.stats, lastLiveCalcData.defences_live);
+          lines.push('', '### Live vs. XML Defences', ...deltas.map((d) => `- **${d.label}**: ${fmtCompact(d.liveVal)} (${d.delta >= 0 ? '+' : ''}${d.pct.toFixed(1)}% vs XML)`));
+        }
+        if (lastLiveCalcData.flasks_off_defences && lastLiveCalcData.defences_live) {
+          const fo = lastLiveCalcData.flasks_off_defences;
+          const on = lastLiveCalcData.defences_live;
+          const pct = (k) => (Number(on[k]) > 0 ? `${(((Number(fo[k]) - Number(on[k])) / Number(on[k])) * 100).toFixed(1)}%` : '0.0%');
+          lines.push(
+            '',
+            '### Flasks & Charms OFF Stress-Test',
+            `- **Total EHP**: ${fmtCompact(fo.TotalEHP)} (${pct('TotalEHP')} vs On)`,
+            `- **Phys Max Hit**: ${fmtCompact(fo.PhysicalMaximumHitTaken)} (${pct('PhysicalMaximumHitTaken')} vs On)`,
+            `- **Chaos Max Hit**: ${fmtCompact(fo.ChaosMaximumHitTaken)} (${pct('ChaosMaximumHitTaken')} vs On)`
+          );
+        }
+        if ((lastLiveCalcData.what_if_results || []).length) {
+          lines.push(
+            '',
+            '### What-If Modifier Gains',
+            ...lastLiveCalcData.what_if_results.map(
+              (w) => `- **${w.combined ? '[Combined] ' : ''}${w.label}**: DPS ${w.dps_delta_pct >= 0 ? '+' : ''}${Number(w.dps_delta_pct).toFixed(2)}% (${fmtCompact(w.new_dps)}) · EHP ${w.ehp_delta_pct >= 0 ? '+' : ''}${Number(w.ehp_delta_pct).toFixed(2)}% (${fmtCompact(w.new_ehp)})`
+            )
+          );
+        }
+        try {
+          await navigator.clipboard.writeText(lines.join('\n') + '\n');
+          if ($('liveCopyStatus')) {
+            $('liveCopyStatus').textContent = 'Copied Markdown!';
+            setTimeout(() => { if ($('liveCopyStatus')) $('liveCopyStatus').textContent = ''; }, 2200);
+          }
+        } catch (err) {
+          if ($('liveCopyStatus')) $('liveCopyStatus').textContent = 'Copy failed';
+        }
       });
     }
 
