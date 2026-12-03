@@ -28,9 +28,10 @@ CALC_LOCK = threading.Lock()
 RESULT_CACHE = OrderedDict()
 
 
-def run_pob2_luajit(xml_text: str, what_if_mods: list) -> dict:
+def run_pob2_luajit(xml_text: str, what_if_mods: list, options=None) -> dict:
+    options = options or {}
     clean_mods = [str(m).strip() for m in (what_if_mods or []) if str(m).strip()]
-    cache_key = hashlib.sha256((xml_text + "\n---\n" + "\n".join(clean_mods)).encode("utf-8")).hexdigest()
+    cache_key = hashlib.sha256((json.dumps([xml_text, clean_mods, options], sort_keys=True)).encode("utf-8")).hexdigest()
 
     with CALC_LOCK:
         if cache_key in RESULT_CACHE:
@@ -49,6 +50,11 @@ def run_pob2_luajit(xml_text: str, what_if_mods: list) -> dict:
             env = os.environ.copy()
             env["POB2_XML_PATH"] = xml_path
             env["POB2_WHAT_IF_PATH"] = mods_path
+            if options.get("analysis"):
+                options_path = os.path.join(tmpdir, "options.json")
+                with open(options_path, "w", encoding="utf-8") as f:
+                    json.dump(options, f)
+                env["POB2_ANALYSIS_PATH"] = options_path
 
             proc = subprocess.run(
                 ["luajit", LUA_DRIVER],
@@ -72,6 +78,32 @@ def run_pob2_luajit(xml_text: str, what_if_mods: list) -> dict:
             if len(RESULT_CACHE) > MAX_CACHE_ENTRIES:
                 RESULT_CACHE.popitem(last=False)
             return result
+
+
+def analysis_options(p):
+    if not p.get("analysis"):
+        return {}
+    auto = p.get("auto_config", False)
+    if auto not in (False, "apply", "suggest"):
+        raise ValueError("Invalid auto_config")
+    full = p.get("full_dps", "export")
+    if full not in ("export", "all", "custom"):
+        raise ValueError("Invalid full_dps")
+    overrides = p.get("overrides", {})
+    if not isinstance(overrides, dict) or len(overrides) > 64 or any(not isinstance(k, str) or not k.isalnum() or type(v) not in (bool, int, float, str) or len(str(v)) > 128 for k,v in overrides.items()):
+        raise ValueError("Invalid overrides")
+    trials = p.get("trials", 10)
+    if type(trials) is not int or not 0 <= trials <= 40:
+        raise ValueError("Invalid trial budget")
+    indices = p.get("full_dps_groups", [])
+    if not isinstance(indices, list) or len(indices) > 100 or any(type(i) is not int or not 1 <= i <= 100 for i in indices):
+        raise ValueError("Invalid group indices")
+    measure = p.get("measure", [])
+    if not isinstance(measure, list) or len(measure) > 5 or any(not isinstance(m, dict) or set(m) != {"key"} or not isinstance(m["key"], str) for m in measure):
+        raise ValueError("Invalid measure list")
+    if p.get("what_if_mods"):
+        raise ValueError("Use the legacy endpoint mode for what-if modifiers")
+    return dict(analysis=True, include_groups=p.get("include_groups") is True, auto_config=auto, catalog=p.get("catalog") is True, trials=trials, overrides=overrides, full_dps=full, full_dps_groups=indices, measure=measure)
 
 
 class WorkerHandler(BaseHTTPRequestHandler):
@@ -111,6 +143,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 "engine": "PathOfBuilding-PoE2",
                 "pob2_src_present": os.path.isdir(os.path.join(POB2_DIR, "src")),
                 "cached_builds": len(RESULT_CACHE),
+                "analysis_schema": 2,
             })
             return
         self._send_json(404, {"error": "Not found"})
@@ -146,7 +179,12 @@ class WorkerHandler(BaseHTTPRequestHandler):
 
         what_if_mods = payload.get("what_if_mods") or []
         try:
-            result = run_pob2_luajit(xml_text, what_if_mods)
+            options = analysis_options(payload)
+        except ValueError as exc:
+            self._send_json(400, {"error": str(exc)})
+            return
+        try:
+            result = run_pob2_luajit(xml_text, what_if_mods, options)
             self._send_json(200, result)
         except subprocess.TimeoutExpired:
             self._send_json(504, {"error": f"PoB2 calculation timed out after {CALC_TIMEOUT}s."})

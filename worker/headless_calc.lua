@@ -145,7 +145,13 @@ if arg and arg[1] == "--daemon" then
     collectgarbage("collect")
   end
 else
-  local res = evaluateBuild(os.getenv("POB2_XML_PATH"), os.getenv("POB2_WHAT_IF_PATH"))
+  local res
+  if os.getenv("POB2_ANALYSIS_PATH") then
+    local opts = assert(require("dkjson").decode(readFile(os.getenv("POB2_ANALYSIS_PATH"))))
+    res = dofile("/app/native_analysis.lua").run(readFile(os.getenv("POB2_XML_PATH")), opts)
+  else
+    res = evaluateBuild(os.getenv("POB2_XML_PATH"), os.getenv("POB2_WHAT_IF_PATH"))
+  end
   print("__POB2_JSON_START__")
   print(res)
 end
