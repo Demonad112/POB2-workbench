@@ -92,9 +92,24 @@ end
 
 dofile("HeadlessWrapper.lua")
 
+local zlib = require("zlib")
+if not Inflate then
+  function Inflate(bytes)
+    return (zlib.inflate()(bytes))
+  end
+end
+if not Deflate then
+  function Deflate(bytes)
+    return (zlib.deflate()(bytes, "finish"))
+  end
+end
+table.unpack = table.unpack or unpack
+
 local dkjson = require("dkjson")
-local autoconfig = dofile(scriptDir() .. "/autoconfig_engine.lua")
-local nativeAnalysis = dofile(scriptDir() .. "/native_analysis.lua")
+local here = scriptDir()
+local autoconfig = dofile(here .. "/autoconfig_engine.lua")
+local nativeAnalysis = dofile(here .. "/native_analysis.lua")
+local workbench = dofile(here .. "/workbench.lua")
 
 -- Native ConfigTab customModsList helper (replaces legacy build.configTab.input.customMods mutations)
 local function withNativeCustomMod(modLine, fn)
@@ -134,7 +149,20 @@ local function loadXml(xmlPath)
   loadBuildFromXML(xmlText, "StudioBuild")
 end
 
-local function evaluateBuild(xmlPath, whatIfPath)
+local function collectDefences(out)
+  return {
+    TotalEHP = math.floor(numOrZero(out.TotalEHP) * 100 + 0.5) / 100,
+    Life = math.floor(numOrZero(out.Life) * 100 + 0.5) / 100,
+    EnergyShield = math.floor(numOrZero(out.EnergyShield) * 100 + 0.5) / 100,
+    PhysicalMaximumHitTaken = math.floor(numOrZero(out.PhysicalMaximumHitTaken) * 100 + 0.5) / 100,
+    FireMaximumHitTaken = math.floor(numOrZero(out.FireMaximumHitTaken) * 100 + 0.5) / 100,
+    ColdMaximumHitTaken = math.floor(numOrZero(out.ColdMaximumHitTaken) * 100 + 0.5) / 100,
+    LightningMaximumHitTaken = math.floor(numOrZero(out.LightningMaximumHitTaken) * 100 + 0.5) / 100,
+    ChaosMaximumHitTaken = math.floor(numOrZero(out.ChaosMaximumHitTaken) * 100 + 0.5) / 100,
+  }
+end
+
+local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff)
   loadXml(xmlPath)
 
   local out = build.calcsTab.mainOutput or {}
@@ -187,20 +215,32 @@ local function evaluateBuild(xmlPath, whatIfPath)
     end
   end
 
-  local defences = {
-    TotalEHP = math.floor(numOrZero(out.TotalEHP) * 100 + 0.5) / 100,
-    Life = math.floor(numOrZero(out.Life) * 100 + 0.5) / 100,
-    EnergyShield = math.floor(numOrZero(out.EnergyShield) * 100 + 0.5) / 100,
-    PhysicalMaximumHitTaken = math.floor(numOrZero(out.PhysicalMaximumHitTaken) * 100 + 0.5) / 100,
-    FireMaximumHitTaken = math.floor(numOrZero(out.FireMaximumHitTaken) * 100 + 0.5) / 100,
-    ColdMaximumHitTaken = math.floor(numOrZero(out.ColdMaximumHitTaken) * 100 + 0.5) / 100,
-    LightningMaximumHitTaken = math.floor(numOrZero(out.LightningMaximumHitTaken) * 100 + 0.5) / 100,
-    ChaosMaximumHitTaken = math.floor(numOrZero(out.ChaosMaximumHitTaken) * 100 + 0.5) / 100,
-  }
+  local defences = collectDefences(out)
+  local flasksOffDefences = nil
+  if includeFlasksOff then
+    local toggled = {}
+    if build.itemsTab and build.itemsTab.slots then
+      for slotName, slot in pairs(build.itemsTab.slots) do
+        if (slotName:match("^Flask") or slotName:match("^Charm")) and slot.active then
+          toggled[slotName] = true
+          slot.active = false
+        end
+      end
+    end
+    build.buildFlag = true
+    runCallback("OnFrame")
+    flasksOffDefences = collectDefences(build.calcsTab.mainOutput or {})
+    for slotName, _ in pairs(toggled) do
+      build.itemsTab.slots[slotName].active = true
+    end
+    build.buildFlag = true
+    runCallback("OnFrame")
+  end
 
   return dkjson.encode({
     groups = groups,
     defences_live = defences,
+    flasks_off_defences = flasksOffDefences,
     what_if_results = whatIfResults,
   })
 end
@@ -208,9 +248,14 @@ end
 local function handleJsonRequest(req)
   local op = req.op or "calc"
   if op == "calc" then
-    return evaluateBuild(req.xml_path, req.what_if_path)
+    return evaluateBuild(req.xml_path, req.what_if_path, req.include_flasks_off == true)
   elseif op == "native_analysis" then
     return nativeAnalysis.run(readFile(req.xml_path), req.options or {})
+  elseif op == "workbench" then
+    local request = assert(dkjson.decode(readFile(req.request_path)))
+    local result = workbench.run(request, function() return autoconfig end)
+    result.pob_version = launch.versionNumber
+    return workbench.encode(result)
   end
 
   loadXml(req.xml_path)

@@ -1570,6 +1570,9 @@
     document.querySelectorAll('.tab-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const target = btn.dataset.tab;
+        if ((target === 'workbench' || target === 'autoconfig') && globalThis.PoB2LiveEngine?.warmUp) {
+          PoB2LiveEngine.warmUp();
+        }
         document.querySelectorAll('.tab-btn').forEach((b) => {
           const active = b === btn;
           b.classList.toggle('is-active', active);
@@ -1806,6 +1809,7 @@
       $('btnUseRenderWorker').addEventListener('click', () => {
         const url = PoB2LiveEngine.HOSTED_RENDER_ENDPOINT || 'https://pob2-workbench-worker.onrender.com';
         PoB2LiveEngine.saveConfig(url, '');
+        if (PoB2LiveEngine.warmUp) PoB2LiveEngine.warmUp(url);
         if ($('engineEndpointInput')) $('engineEndpointInput').value = url;
         if ($('engineTokenInput')) $('engineTokenInput').value = '';
         refreshEngineStatusUi();

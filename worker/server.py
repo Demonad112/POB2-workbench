@@ -139,11 +139,12 @@ class LuaJitDaemon:
     """Manages a single warm persistent LuaJIT daemon process with lock serialization,
     timeout recovery, and automatic crash restart."""
 
-    def __init__(self, pob2_dir: str, driver_path: str, boot_timeout: int = BOOT_TIMEOUT, calc_timeout: int = CALC_TIMEOUT):
+    def __init__(self, pob2_dir: str, driver_path: str, boot_timeout: int = BOOT_TIMEOUT, calc_timeout: int = CALC_TIMEOUT, on_before_start=None):
         self.pob2_dir = pob2_dir
         self.driver_path = driver_path
         self.boot_timeout = boot_timeout
         self.calc_timeout = calc_timeout
+        self.on_before_start = on_before_start
         self.lock = threading.Lock()
         self.proc = None
         self._buf = bytearray()
@@ -192,6 +193,8 @@ class LuaJitDaemon:
 
     def _start_locked(self):
         self._kill_locked()
+        if self.on_before_start is not None:
+            self.on_before_start()
         src_dir = os.path.join(self.pob2_dir, "src")
         if not os.path.isdir(src_dir):
             raise RuntimeError(f"PoB2 src directory not found: {src_dir}")
@@ -261,6 +264,11 @@ class LuaJitDaemon:
                     with open(mods_path, "w", encoding="utf-8") as f:
                         f.write("\n".join(clean_mods))
                     req_obj["what_if_path"] = mods_path
+                elif op == "workbench":
+                    req_path = os.path.join(tmpdir, "request.json")
+                    with open(req_path, "w", encoding="utf-8") as f:
+                        json.dump(extra.get("workbench_request") or {}, f, ensure_ascii=False)
+                    req_obj = {"op": "workbench", "request_path": req_path}
 
                 last_err = None
                 for attempt in range(2):
@@ -291,40 +299,73 @@ POB2_COMMIT = resolve_pob2_commit(POB2_DIR)
 WORKBENCH_POB2_DIR = os.environ.get("WORKBENCH_POB2_DIR", POB2_DIR)
 WORKBENCH_POB2_COMMIT = (resolve_pob2_commit(WORKBENCH_POB2_DIR, "WORKBENCH_POB2_COMMIT")
                          if WORKBENCH_POB2_DIR != POB2_DIR else POB2_COMMIT)
-DAEMON = LuaJitDaemon(POB2_DIR, LUA_DRIVER, BOOT_TIMEOUT, CALC_TIMEOUT)
+
+DAEMON = None
+WORKBENCH_DAEMON = None
+
+
+def _shutdown_other(target):
+    if target is not None and WORKBENCH_POB2_DIR != POB2_DIR:
+        target.shutdown()
+
+
+DAEMON = LuaJitDaemon(
+    POB2_DIR,
+    LUA_DRIVER,
+    BOOT_TIMEOUT,
+    CALC_TIMEOUT,
+    on_before_start=lambda: _shutdown_other(WORKBENCH_DAEMON),
+)
+WORKBENCH_DAEMON = (
+    DAEMON
+    if WORKBENCH_POB2_DIR == POB2_DIR
+    else LuaJitDaemon(
+        WORKBENCH_POB2_DIR,
+        LUA_DRIVER,
+        BOOT_TIMEOUT,
+        CALC_TIMEOUT,
+        on_before_start=lambda: _shutdown_other(DAEMON),
+    )
+)
 
 
 def run_pob2_luajit(xml_text: str, what_if_mods: list, options=None) -> dict:
-    """Backward-compatible entry point for /api/calc (supports legacy what_if_mods and opt-in native analysis)."""
+    """Backward-compatible entry point for /api/calc (supports legacy what_if_mods, flasks-off, and opt-in native analysis)."""
     options = options or {}
     if options.get("analysis"):
         return DAEMON.request("native_analysis", xml_text, extra={"options": options})
-    return DAEMON.request("calc", xml_text, what_if_mods=what_if_mods)
+    extra = {}
+    if options.get("include_flasks_off"):
+        extra["include_flasks_off"] = True
+    return DAEMON.request("calc", xml_text, extra=extra, what_if_mods=what_if_mods)
 
 
 def run_workbench(workbench: dict) -> dict:
     aligned = workbench["operation"] == "parity"
     revision, directory = (POB2_COMMIT, POB2_DIR) if aligned else (WORKBENCH_POB2_COMMIT, WORKBENCH_POB2_DIR)
+    target_daemon = DAEMON if aligned else WORKBENCH_DAEMON
     cache_input = (1, revision, workbench)
     cache_key = hashlib.sha256(
         json.dumps(cache_input, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
 
-    with DAEMON.lock:
-        if cache_key in DAEMON.cache:
-            DAEMON.cache.move_to_end(cache_key)
-            return DAEMON.cache[cache_key]
+    cacheable = workbench["operation"] not in ("apply", "verify")
+    if cacheable:
+        with target_daemon.lock:
+            if cache_key in target_daemon.cache:
+                target_daemon.cache.move_to_end(cache_key)
+                return target_daemon.cache[cache_key]
 
-        # Release the warm runtime before starting the isolated job.
-        DAEMON._kill_locked()
-
+    # Run verify in a fresh one-shot process to guarantee clean reimport verification;
+    # keep all interactive workbench operations warm on the persistent LuaJIT daemon.
+    if workbench["operation"] == "verify":
+        target_daemon.shutdown()
         with tempfile.TemporaryDirectory(prefix="pob2_calc_") as tmpdir:
             request_path = os.path.join(tmpdir, "request.json")
             with open(request_path, "w", encoding="utf-8") as f:
                 json.dump(workbench, f, ensure_ascii=False)
             src_dir = os.path.join(directory, "src")
             env = {**os.environ, "POB2_REQUEST_PATH": request_path}
-
             proc = subprocess.run(
                 ["luajit", LUA_DRIVER],
                 cwd=src_dir,
@@ -336,7 +377,6 @@ def run_workbench(workbench: dict) -> dict:
             if proc.returncode != 0:
                 print(f"LuaJIT calculation exited with code {proc.returncode}.", flush=True)
                 raise RuntimeError("PoB could not complete this calculation. Check build compatibility and retry.")
-
             marker = "\n__POB2_JSON_START__\n"
             _, separator, result_text = ("\n" + proc.stdout).rpartition(marker)
             if not separator:
@@ -345,15 +385,23 @@ def run_workbench(workbench: dict) -> dict:
                 result = json.loads(result_text)
             except json.JSONDecodeError as exc:
                 raise RuntimeError("Worker emitted an invalid calculation response.") from exc
+    else:
+        result = target_daemon.request(
+            "workbench",
+            workbench["xml"],
+            extra={"workbench_request": workbench, "revision": revision},
+            cacheable=False,
+        )
 
-            result["engine"] = "native-luajit"
-            result["pob_commit"] = revision
-            result["contract_version"] = 1
-            if workbench["operation"] not in ("apply", "verify"):
-                DAEMON.cache[cache_key] = result
-                if len(DAEMON.cache) > MAX_CACHE_ENTRIES:
-                    DAEMON.cache.popitem(last=False)
-            return result
+    result["engine"] = "native-luajit"
+    result["pob_commit"] = revision
+    result["contract_version"] = 1
+    if cacheable:
+        with target_daemon.lock:
+            target_daemon.cache[cache_key] = result
+            if len(target_daemon.cache) > MAX_CACHE_ENTRIES:
+                target_daemon.cache.popitem(last=False)
+    return result
 
 
 def analysis_options(p):
@@ -442,8 +490,9 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 "pob2_commit_short": POB2_COMMIT[:7] if POB2_COMMIT != "unknown" else "unknown",
                 "pob2_src_present": os.path.isdir(os.path.join(POB2_DIR, "src")),
                 "daemon_alive": DAEMON.is_alive(),
+                "workbench_daemon_alive": WORKBENCH_DAEMON.is_alive(),
                 "daemon_restarts": DAEMON.restarts,
-                "cached_builds": len(DAEMON.cache),
+                "cached_builds": len(DAEMON.cache) + (0 if WORKBENCH_DAEMON is DAEMON else len(WORKBENCH_DAEMON.cache)),
                 "analysis_schema": 2,
                 "workbench_operations": OPERATIONS,
                 "workbench_pob2_commit": WORKBENCH_POB2_COMMIT,
@@ -511,6 +560,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 except ValueError as exc:
                     self._send_json(400, {"error": str(exc)})
                     return
+                if not options and payload.get("include_flasks_off"):
+                    options = {"include_flasks_off": True}
                 result = run_pob2_luajit(xml_text, what_if_mods, options)
                 self._send_json(200, result)
                 return
@@ -564,3 +615,5 @@ if __name__ == "__main__":
         server.serve_forever()
     finally:
         DAEMON.shutdown()
+        if WORKBENCH_DAEMON is not DAEMON:
+            WORKBENCH_DAEMON.shutdown()

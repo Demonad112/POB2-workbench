@@ -13,6 +13,9 @@
   const STORAGE_KEY = 'pob2_studio_live_engine_v1';
   const HOSTED_RENDER_ENDPOINT = 'https://pob2-workbench-worker.onrender.com';
   const WORKER_SCRIPT = 'js/pob2-wasm-worker.js?v=parity1';
+  const HTTP_TIMEOUT_MS = 75000;
+  const WARMUP_TTL_MS = 4 * 60 * 1000;
+  const warmupState = new Map();
 
   let worker = null;
   let workerReady = false;
@@ -162,6 +165,58 @@
     return headers;
   }
 
+  async function fetchWithTimeout(url, init = {}, timeoutMs = HTTP_TIMEOUT_MS) {
+    const controller = new AbortController();
+    const externalSignal = init.signal;
+    let timedOut = false;
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) controller.abort();
+      else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+    try {
+      return await fetch(url, { ...init, signal: controller.signal });
+    } catch (err) {
+      if (timedOut) {
+        throw new Error(`Worker request timed out after ${Math.round(timeoutMs / 1000)}s (Render may still be waking from sleep). Retry in a few seconds.`);
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+
+  function warmUp(endpointOverride) {
+    const cfg = getConfig();
+    const ep = endpointOverride !== undefined ? String(endpointOverride).trim().replace(/\/+$/, '') : (cfg.endpoint || HOSTED_RENDER_ENDPOINT);
+    if (!ep) return Promise.resolve({ ok: true, skipped: true });
+    const now = Date.now();
+    const existing = warmupState.get(ep);
+    if (existing) {
+      if (existing.promise) return existing.promise;
+      if (now - existing.at < WARMUP_TTL_MS) return Promise.resolve({ ok: true, cached: true });
+    }
+    const promise = fetchWithTimeout(`${ep}/health`, {
+      method: 'GET',
+      headers: cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {},
+    }, 65000)
+      .then((res) => ({ ok: res.ok, status: res.status }))
+      .catch((err) => ({ ok: false, error: err && err.message ? err.message : String(err) }))
+      .finally(() => {
+        const entry = warmupState.get(ep);
+        if (entry && entry.promise === promise) {
+          warmupState.set(ep, { at: Date.now(), promise: null });
+        }
+      });
+    warmupState.set(ep, { at: now, promise });
+    return promise;
+  }
+
   async function testConnection(endpointOverride, tokenOverride) {
     const cfg = getConfig();
     const ep = endpointOverride !== undefined ? String(endpointOverride).trim().replace(/\/+$/, '') : cfg.endpoint;
@@ -230,10 +285,11 @@
       const payload = {
         xml: xmlText,
         include_groups: options.includeGroups !== false,
+        include_flasks_off: Boolean(options.includeFlasksOff),
         mode: options.mode || 'mapping',
         what_if_mods: Array.isArray(options.whatIfMods) ? options.whatIfMods : [],
       };
-      const res = await fetch(`${cfg.endpoint}/api/calc`, {
+      const res = await fetchWithTimeout(`${cfg.endpoint}/api/calc`, {
         method: 'POST',
         headers: buildHeaders(cfg.token),
         body: JSON.stringify(payload),
@@ -276,7 +332,7 @@
     const endpoint = config.endpoint || HOSTED_RENDER_ENDPOINT;
     let response;
     try {
-      response = await fetch(`${endpoint}/api/workbench`, {
+      response = await fetchWithTimeout(`${endpoint}/api/workbench`, {
         method: 'POST',
         headers: buildHeaders(config.token),
         body: JSON.stringify({ ...request, xml }),
@@ -284,6 +340,7 @@
       });
     } catch (error) {
       if (error.name === 'AbortError') throw error;
+      if (error.message && error.message.includes('timed out')) throw error;
       throw new Error('Could not reach the native Lua worker. Check Live Engine settings and try again.');
     }
     if (response.status === 404) {
@@ -338,7 +395,7 @@
   async function postAutoConfig(path, body) {
     const cfg = getConfig();
     const ep = getAutoConfigEndpoint();
-    const res = await fetch(`${ep}${path}`, {
+    const res = await fetchWithTimeout(`${ep}${path}`, {
       method: 'POST',
       headers: buildHeaders(cfg.token),
       body: JSON.stringify(body || {}),
@@ -410,6 +467,7 @@
     initWasm,
     clearWasmCache,
     testConnection,
+    warmUp,
     computeLiveVsXmlDeltas,
     runLiveCalculation,
     runWasmParity,
