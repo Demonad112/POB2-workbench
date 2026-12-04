@@ -74,6 +74,16 @@ M.PROFILE_DEFS = PROFILE_DEFS
 -- Helpers
 -- ---------------------------------------------------------------------------
 
+-- Test-only: throws on the Nth pass through `name` when headless_calc.lua armed a fault for this request
+-- (POB2_FAULT_INJECTION=1 plus a request "fault"). A no-op otherwise.
+local function faultPoint(name)
+  local f = rawget(_G, "POB2_FAULT")
+  if f and f.point == name then
+    f.hits = f.hits + 1
+    if f.hits == f.at then error("injected fault: " .. name, 0) end
+  end
+end
+
 local function stripColors(s)
   return (tostring(s or ""):gsub("%^x%x%x%x%x%x%x", ""):gsub("%^%d", ""))
 end
@@ -395,6 +405,7 @@ local function runCleanBaselineProbe(activeOnly)
   local ok, evidence, catalogue = pcall(function()
     ct:SetActiveConfigSet(probeId, false, true)
     recalcFrame()
+    faultPoint("autoconfig_probe")
 
     local env = build.calcsTab.mainEnv
     local out = build.calcsTab.mainOutput or {}

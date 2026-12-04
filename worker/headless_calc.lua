@@ -285,8 +285,20 @@ local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff, includeGroup
   })
 end
 
+-- Test-only fault injection. With POB2_FAULT_INJECTION=1 in the daemon's environment, a JSON request may carry
+-- "fault": {"point": "<name>", "at": N} to make the Nth pass through that named point throw (see faultPoint in
+-- workbench.lua / autoconfig.lua / autoconfig_engine.lua). Without the variable the field is ignored, so production
+-- requests can never arm it. Cleared after every request.
+local FAULTS_ENABLED = os.getenv("POB2_FAULT_INJECTION") == "1"
+
+local function armFault(req)
+  local f = FAULTS_ENABLED and type(req) == "table" and type(req.fault) == "table" and req.fault or nil
+  rawset(_G, "POB2_FAULT", f and { point = tostring(f.point), at = tonumber(f.at) or 1, hits = 0 } or nil)
+end
+
 local function handleJsonRequest(req)
   local op = req.op or "calc"
+  armFault(req)
   if op == "calc" then
     return evaluateBuild(req.xml_path, req.what_if_path, req.include_flasks_off == true, req.include_groups ~= false)
   elseif op == "native_analysis" then
@@ -352,6 +364,7 @@ if IS_DAEMON then
   for reqLine in io.lines() do
     if reqLine ~= "" then
       local ok, res = pcall(dispatchLine, reqLine)
+      rawset(_G, "POB2_FAULT", nil)
       if ok then
         io.write("__POB2_RESULT__" .. res .. "\n")
       else

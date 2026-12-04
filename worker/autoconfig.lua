@@ -23,6 +23,16 @@
 -- An input the export already carries (input[k] ~= nil, true or false) is never touched.
 local M = {}
 
+-- Test-only: throws on the Nth pass through `name` when headless_calc.lua armed a fault for this request
+-- (POB2_FAULT_INJECTION=1 plus a request "fault"). A no-op otherwise.
+local function faultPoint(name)
+	local f = rawget(_G, "POB2_FAULT")
+	if f and f.point == name then
+		f.hits = f.hits + 1
+		if f.hits == f.at then error("injected fault: " .. name, 0) end
+	end
+end
+
 local FALLBACK_COMBO = 10 -- only when no skill states a required or maximum Combo count (then Tier 2)
 local MIN_UPTIME = 0.9 -- probability the state holds at a random moment of steady combat
 local RECENT = 4 -- seconds: PoE's "Recently"
@@ -672,9 +682,15 @@ local function trial(pob, key, value, budget)
 	if hit then return hit end
 	local old = input[key]
 	input[key] = value
-	local o, err = fastStats(pob, false)
-	local s = o and snap(o) or nil
+	-- Restore the input even if the trial throws: the catalog's caller catches the error and reports the build's
+	-- stats, which must not keep this trial's value.
+	local ok, s, err = pcall(function()
+		local o, e = fastStats(pob, false)
+		faultPoint("autoconfig_trial")
+		return o and snap(o) or nil, e
+	end)
 	input[key] = old
+	if not ok then error(s, 0) end
 	return s, err
 end
 
