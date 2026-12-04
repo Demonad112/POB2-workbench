@@ -73,17 +73,20 @@ DISCO_CORPUS_DIR = os.environ.get(
 class TestPoB2AutoConfig(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # Fixtures and a PoB2 source tree live outside the repo; skip (not error) without them.
+        ppr_xml_path = locate_fixture([os.path.join(FIXTURES_DIR, "ppr8rsQTaioJ.xml")])
+        if not ppr_xml_path:
+            raise unittest.SkipTest(f"Primary fixture ppr8rsQTaioJ.xml not found in {FIXTURES_DIR}")
+        if not os.path.isdir(os.path.join(POB2_DIR, "src")):
+            raise unittest.SkipTest(f"PoB2 source tree not found at {POB2_DIR}")
+        with open(ppr_xml_path, "r", encoding="utf-8") as f:
+            cls.ppr_xml = f.read()
+
         cls.port = find_free_port()
         cls.base_url = f"http://127.0.0.1:{cls.port}"
         cls.httpd = worker_server.ThreadingHTTPServer(("127.0.0.1", cls.port), worker_server.WorkerHandler)
         cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
         cls.thread.start()
-
-        ppr_xml_path = locate_fixture([os.path.join(FIXTURES_DIR, "ppr8rsQTaioJ.xml")])
-        if not ppr_xml_path:
-            raise RuntimeError(f"Primary fixture ppr8rsQTaioJ.xml not found in {FIXTURES_DIR}")
-        with open(ppr_xml_path, "r", encoding="utf-8") as f:
-            cls.ppr_xml = f.read()
 
     @classmethod
     def tearDownClass(cls):
