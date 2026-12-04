@@ -178,6 +178,8 @@ local function context()
     config_set = build.configTab.activeConfigSetId, skill_set = build.skillsTab.activeSkillSetId,
     item_set = build.itemsTab.activeItemSetId, tree_set = build.treeTab.activeSpec,
     main_group = build.mainSocketGroup, groups = groups, config = config,
+    class_name = build.spec and build.spec.curClassName,
+    ascendancy_name = build.spec and build.spec.curAscendClassName,
   }
 end
 
