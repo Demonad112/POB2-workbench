@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Container smoke test: wait for /health, then run one /api/calc on the bundled sample build.
+"""Container smoke test: wait for /health, then run /api/calc (legacy + native analysis) and a
+Workbench review on the bundled sample build.
 
 Usage: python3 worker/smoke_test.py [endpoint] [--timeout SECONDS]
 Stdlib only. Exits non-zero on any failure.
@@ -30,6 +31,15 @@ def request(url, body=None, timeout=30):
     req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"} if data else {})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.status, json.loads(resp.read().decode())
+
+
+def post(base, path, body):
+    try:
+        status, data = request(f"{base}{path}", body, timeout=300)
+    except urllib.error.HTTPError as err:
+        sys.exit(f"{path} failed: {err.code} {err.read().decode(errors='replace')[:2000]}")
+    assert status == 200, f"{path}: {status}"
+    return data
 
 
 def wait_for_health(base, timeout):
@@ -70,6 +80,21 @@ def main():
     assert any((g.get("total_dps") or 0) > 0 for g in groups), f"No group has DPS: {groups}"
     print(f"/api/calc ok: {len(groups)} groups, {len(stats)} stats, "
           f"top skill {max(groups, key=lambda g: g.get('total_dps') or 0).get('skill')}")
+
+    # Native analysis path: strict Spec parsing (needs class ids), auto-config trials, FullDPS.
+    data = post(base, "/api/calc", {"xml": sample_xml(), "analysis": True, "include_groups": True, "trials": 2})
+    assert data.get("schema_version"), f"analysis returned no schema_version: {json.dumps(data)[:2000]}"
+    assert data.get("stats"), f"analysis returned no stats: {json.dumps(data)[:2000]}"
+    assert data.get("groups"), f"analysis returned no groups: {json.dumps(data)[:2000]}"
+    print(f"/api/calc analysis ok: schema {data.get('schema_version')}, {len(data['groups'])} groups")
+
+    # Workbench review runs on the separately pinned workbench PoB2 tree.
+    data = post(base, "/api/workbench", {"xml": sample_xml(), "operation": "review"})
+    baseline = data.get("baseline") or {}
+    assert baseline.get("stats"), f"review returned no baseline stats: {json.dumps(data)[:2000]}"
+    assert data.get("groups"), f"review returned no groups: {json.dumps(data)[:2000]}"
+    assert data.get("contract_version") == 1, f"unexpected contract_version: {data.get('contract_version')}"
+    print(f"/api/workbench review ok: main skill {baseline.get('main_skill')}, {len(data['groups'])} groups")
 
 
 if __name__ == "__main__":
