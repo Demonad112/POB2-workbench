@@ -340,6 +340,15 @@ function __pob2_live_group_index(xmlIdx)
   return nil
 end
 
+-- Inverse of __pob2_live_group_index: the decoder (XML-order) number of a live group, or nil when the group
+-- is not one of the XML's (PoB added it after load) or no XML-order data was captured.
+function __pob2_xml_group_index(sg)
+  for i, g in ipairs(__pob2_xml_groups) do
+    if g == sg then return i end
+  end
+  return nil
+end
+
 function __pob2_active_skill_name(sgIdx)
   local idx = sgIdx or (build and build.mainSocketGroup) or 1
   local sg = build and build.skillsTab and build.skillsTab.socketGroupList and build.skillsTab.socketGroupList[idx]
@@ -433,8 +442,9 @@ function __pob2_run_calc(reloadXml, includeGroups, includeFlasksOff)
           local showAvg = (active.activeEffect and active.activeEffect.grantedEffect and active.activeEffect.grantedEffect.statSet and active.activeEffect.grantedEffect.statSet.showAverage) or false
           local skillName = (active.activeEffect and active.activeEffect.grantedEffect and active.activeEffect.grantedEffect.name) or sg.label or ("Group " .. idx)
           table.insert(groupsJson, string.format(
-            '{"group":%d,"active":%d,"sub_count":%d,"skill":"%s","total_dps":%.2f,"combined_dps":%.2f,"average_damage":%.2f,"speed":%.3f,"show_average":%s}',
+            '{"group":%d,"xml_index":%s,"active":%d,"sub_count":%d,"skill":"%s","total_dps":%.2f,"combined_dps":%.2f,"average_damage":%.2f,"speed":%.3f,"show_average":%s}',
             idx,
+            tostring(__pob2_xml_group_index(sg) or 'null'),
             aIdx,
             subCount,
             __pob2_json_escape(skillName),

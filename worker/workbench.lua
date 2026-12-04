@@ -3,6 +3,16 @@ local M = {}
 local json = require("dkjson")
 local copiedGroups, copiedInputs
 
+-- Test-only: throws on the Nth pass through `name` when headless_calc.lua armed a fault for this request
+-- (POB2_FAULT_INJECTION=1 plus a request "fault"). A no-op otherwise.
+local function faultPoint(name)
+  local f = rawget(_G, "POB2_FAULT")
+  if f and f.point == name then
+    f.hits = f.hits + 1
+    if f.hits == f.at then error("injected fault: " .. name, 0) end
+  end
+end
+
 local function object(t)
   return setmetatable(t or {}, { __jsontype = "object" })
 end
@@ -630,6 +640,7 @@ function M.run(request, autoConfig)
           for _, profile in ipairs(profileNames) do
             local out = trial(request.profiles[profile])
             row.profiles[profile] = { stats = out, delta = differences(baselines[profile], out) }
+            faultPoint("workbench_trial")
           end
         end)
         restore()

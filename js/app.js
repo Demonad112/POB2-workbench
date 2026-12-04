@@ -1964,7 +1964,7 @@
                 .map(
                   (g) => `
                 <tr>
-                  <td class="num">${escapeHtml(g.sub_count > 1 && g.active ? `${g.group}.${g.active}` : g.group)}</td>
+                  <td class="num">${escapeHtml(g.sub_count > 1 && g.active ? `${g.xml_index ?? g.group}.${g.active}` : (g.xml_index ?? g.group))}</td>
                   <td><strong>${escapeHtml(g.skill)}</strong></td>
                   <td><span class="tag-chip ${g.show_average ? 'tag-mode' : 'tag-safe'}">${g.show_average ? 'Per-Use (showAverage)' : 'Sustained'}</span></td>
                   <td class="num">${fmtCompact(g.total_dps)}</td>
@@ -2106,7 +2106,7 @@
           '| Grp | Skill | Type | TotalDPS | CombinedDPS | Avg Hit | Speed |',
           '| --- | --- | --- | ---: | ---: | ---: | ---: |',
           ...(lastLiveCalcData.groups || []).map((g) => {
-            const grp = g.sub_count > 1 && g.active ? `${g.group}.${g.active}` : String(g.group);
+            const grp = g.sub_count > 1 && g.active ? `${g.xml_index ?? g.group}.${g.active}` : String(g.xml_index ?? g.group);
             const typ = g.show_average ? 'Per-Use' : 'Sustained';
             return `| ${grp} | ${g.skill} | ${typ} | ${fmtCompact(g.total_dps)} | ${fmtCompact(g.combined_dps)} | ${fmtNum(g.average_damage, 0)} | ${fmtNum(g.speed, 2)}/s |`;
           }),
