@@ -40,10 +40,17 @@ WORKDIR /app
 COPY transpile_pob2.py /app/transpile_pob2.py
 RUN python3 /app/transpile_pob2.py "${POB2_DIR}" && python3 /app/transpile_pob2.py "${WORKBENCH_POB2_DIR}"
 
+# Fail the build if any transpiled file is not valid LuaJIT syntax (the transpiler is regex-based).
+# sha1/lua53_ops.lua is a Lua 5.3-only fallback that the sha1 lib never loads under LuaJIT.
+RUN find "${POB2_DIR}/src" "${POB2_DIR}/runtime/lua" "${WORKBENCH_POB2_DIR}/src" "${WORKBENCH_POB2_DIR}/runtime/lua" \
+      -name '*.lua' ! -path '*/sha1/lua53_ops.lua' -print0 2>/dev/null | \
+    xargs -0 -n1 sh -c 'luajit -bl "$0" > /dev/null || { echo "LuaJIT compile failed: $0" >&2; exit 1; }'
+
 COPY autoconfig_engine.lua /app/autoconfig_engine.lua
 COPY headless_calc.lua /app/headless_calc.lua
 COPY native_analysis.lua autoconfig.lua groups_lib.lua /app/
 COPY server.py workbench_request.py workbench.lua /app/
+RUN for f in /app/*.lua; do luajit -bl "$f" > /dev/null || exit 1; done
 
 EXPOSE 8080
 
