@@ -156,6 +156,7 @@ local function loadXml(xmlPath)
   if not xmlText or xmlText == "" or not xmlText:find("<PathOfBuilding", 1, true) then
     error("Invalid or empty PoB2 XML file.")
   end
+  launch.promptMsg = nil
   loadBuildFromXML(xmlText, "StudioBuild")
 end
 

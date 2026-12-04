@@ -69,6 +69,7 @@ function M.load(xml)
     return result
   end
   copiedGroups, copiedInputs = {}, {}
+  launch.promptMsg = nil
   local ok, err = pcall(loadBuildFromXML, xml, "Workbench")
   skills.Load, config.Load = load, loadConfig
   if not ok then error(err) end

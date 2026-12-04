@@ -663,7 +663,7 @@
       .map(([gname, items]) => {
         const cardsHtml = items
           .map((it) => {
-            const rarCls = `rar-${(it.rarity || 'normal').toLowerCase()}`;
+            const rarCls = `rar-${String(it.rarity || 'normal').toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'normal'}`;
             const meta = [];
             if (it.item_level) meta.push(`iLvl ${it.item_level}`);
             if (it.quality) meta.push(`Q${it.quality}%`);
@@ -1945,7 +1945,7 @@
                 .map(
                   (g) => `
                 <tr>
-                  <td class="num">${g.sub_count > 1 && g.active ? `${g.group}.${g.active}` : g.group}</td>
+                  <td class="num">${escapeHtml(g.sub_count > 1 && g.active ? `${g.group}.${g.active}` : g.group)}</td>
                   <td><strong>${escapeHtml(g.skill)}</strong></td>
                   <td><span class="tag-chip ${g.show_average ? 'tag-mode' : 'tag-safe'}">${g.show_average ? 'Per-Use (showAverage)' : 'Sustained'}</span></td>
                   <td class="num">${fmtCompact(g.total_dps)}</td>
@@ -2151,7 +2151,7 @@
       await loadBuildFromText(code);
       const tab = params.get('tab');
       if (tab) {
-        const btn = document.querySelector(`.tab-btn[data-tab="${tab}"]`);
+        const btn = document.querySelector(`.tab-btn[data-tab="${CSS.escape(tab)}"]`);
         if (btn) btn.click();
       }
     }
