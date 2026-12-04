@@ -33,6 +33,8 @@ Adds 15 to 30 Lightning Damage to Attacks
   const cacheByBuild = new Map();
   let activeTool = 'weights';
   let activeBuildRef = null;
+  // Bumped on every build load so a tool finishing for an earlier build never renders over the new one.
+  let buildGeneration = 0;
   let running = false;
   let showLineageInRanker = false; // Lineage supports excluded by default per PoB2 Workbench rules
   let pinnacleStatWeights = false;
@@ -634,16 +636,18 @@ Adds 15 to 30 Lightning Damage to Attacks
     if (!activeBuildRef?.raw_xml || !global.PoB2LiveEngine || running) return;
     setError('');
     setBusy(true);
+    const build = activeBuildRef;
+    const generation = buildGeneration;
     try {
-      const data = await PoB2LiveEngine.runStatWeights(activeBuildRef.raw_xml, {
+      const data = await PoB2LiveEngine.runStatWeights(build.raw_xml, {
         pinnacleBoss: pinnacleStatWeights,
         onProgress: setProgress,
       });
       const wKey = pinnacleStatWeights ? 'weights_pinnacle' : 'weights_current';
-      getBuildCache(activeBuildRef)[wKey] = data;
-      renderStatWeights(data);
+      getBuildCache(build)[wKey] = data;
+      if (generation === buildGeneration) renderStatWeights(data);
     } catch (err) {
-      setError(err.message || String(err));
+      if (generation === buildGeneration) setError(err.message || String(err));
     } finally {
       setBusy(false);
       setTimeout(() => setProgress(null), 900);
@@ -654,16 +658,18 @@ Adds 15 to 30 Lightning Damage to Attacks
     if (!activeBuildRef?.raw_xml || !global.PoB2LiveEngine || running) return;
     setError('');
     setBusy(true);
+    const build = activeBuildRef;
+    const generation = buildGeneration;
     try {
       const maxDist = Number($('advisorPassiveDistSelect')?.value || 5);
-      const data = await PoB2LiveEngine.runPassiveTopNodes(activeBuildRef.raw_xml, {
+      const data = await PoB2LiveEngine.runPassiveTopNodes(build.raw_xml, {
         maxDist,
         onProgress: setProgress,
       });
-      getBuildCache(activeBuildRef).passives = data;
-      renderPassiveNodes(data);
+      getBuildCache(build).passives = data;
+      if (generation === buildGeneration) renderPassiveNodes(data);
     } catch (err) {
-      setError(err.message || String(err));
+      if (generation === buildGeneration) setError(err.message || String(err));
     } finally {
       setBusy(false);
       setTimeout(() => setProgress(null), 900);
@@ -674,16 +680,18 @@ Adds 15 to 30 Lightning Damage to Attacks
     if (!activeBuildRef?.raw_xml || !global.PoB2LiveEngine || running) return;
     setError('');
     setBusy(true);
+    const build = activeBuildRef;
+    const generation = buildGeneration;
     try {
       const sgIdx = Number($('advisorSupportGroupSelect')?.value || 0);
-      const data = await PoB2LiveEngine.runSupportRanker(activeBuildRef.raw_xml, {
+      const data = await PoB2LiveEngine.runSupportRanker(build.raw_xml, {
         socketGroup: sgIdx,
         onProgress: setProgress,
       });
-      getBuildCache(activeBuildRef)[`supports_${sgIdx}`] = data;
-      renderSupportRanker(data);
+      getBuildCache(build)[`supports_${sgIdx}`] = data;
+      if (generation === buildGeneration) renderSupportRanker(data);
     } catch (err) {
-      setError(err.message || String(err));
+      if (generation === buildGeneration) setError(err.message || String(err));
     } finally {
       setBusy(false);
       setTimeout(() => setProgress(null), 900);
@@ -699,16 +707,18 @@ Adds 15 to 30 Lightning Damage to Attacks
     }
     setError('');
     setBusy(true);
+    const build = activeBuildRef;
+    const generation = buildGeneration;
     try {
       const slot = $('advisorItemSlotSelect')?.value || '';
-      const data = await PoB2LiveEngine.runItemTest(activeBuildRef.raw_xml, raw, {
+      const data = await PoB2LiveEngine.runItemTest(build.raw_xml, raw, {
         slot,
         onProgress: setProgress,
       });
-      getBuildCache(activeBuildRef).lastItemTest = data;
-      renderItemTestResult(data);
+      getBuildCache(build).lastItemTest = data;
+      if (generation === buildGeneration) renderItemTestResult(data);
     } catch (err) {
-      setError(err.message || String(err));
+      if (generation === buildGeneration) setError(err.message || String(err));
     } finally {
       setBusy(false);
       setTimeout(() => setProgress(null), 900);
@@ -719,18 +729,21 @@ Adds 15 to 30 Lightning Damage to Attacks
     if (!activeBuildRef?.raw_xml || !global.PoB2LiveEngine || running) return;
     setError('');
     setBusy(true);
+    const build = activeBuildRef;
+    const generation = buildGeneration;
     try {
       const slot = $('advisorSuggestSlotSelect')?.value || 'auto';
-      const data = await PoB2LiveEngine.runSuggestUpgrade(activeBuildRef.raw_xml, {
+      const data = await PoB2LiveEngine.runSuggestUpgrade(build.raw_xml, {
         slot,
         onProgress: setProgress,
       });
+      getBuildCache(build).lastItemTest = data.evaluation;
+      if (generation !== buildGeneration) return;
       lastSuggestedText = data.suggested_item_text || '';
       lastSuggestedSlot = data.target_slot || '';
-      getBuildCache(activeBuildRef).lastItemTest = data.evaluation;
       renderItemTestResult(data.evaluation, data);
     } catch (err) {
-      setError(err.message || String(err));
+      if (generation === buildGeneration) setError(err.message || String(err));
     } finally {
       setBusy(false);
       setTimeout(() => setProgress(null), 900);
@@ -744,6 +757,7 @@ Adds 15 to 30 Lightning Damage to Attacks
   }
 
   function onBuildLoaded(build) {
+    if (build !== activeBuildRef) buildGeneration++;
     activeBuildRef = build;
     setError('');
     setProgress(null);

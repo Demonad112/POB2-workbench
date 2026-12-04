@@ -623,13 +623,20 @@ function M.run(request, autoConfig)
       local row = { index = index }
       if ok then
         row.name, row.profiles = name, object()
-        for _, profile in ipairs(profileNames) do
-          local out = trial(request.profiles[profile])
-          row.profiles[profile] = { stats = out, delta = differences(baselines[profile], out) }
-        end
+        -- Always undo the swap, even if a trial throws, so later candidates start from the real build.
+        local trialOk, err = pcall(function()
+          for _, profile in ipairs(profileNames) do
+            local out = trial(request.profiles[profile])
+            row.profiles[profile] = { stats = out, delta = differences(baselines[profile], out) }
+          end
+        end)
         restore()
+        if not trialOk then
+          row.profiles = nil
+          row.error = (tostring(err):gsub("^.-:%d+: ", ""))
+        end
       else
-        row.error = tostring(name):gsub("^.-:%d+: ", "")
+        row.error = (tostring(name):gsub("^.-:%d+: ", ""))
       end
       results[#results + 1] = row
     end

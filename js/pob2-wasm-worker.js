@@ -285,12 +285,13 @@ async function ensureInitialized() {
 function getCalcDriverLua() {
   return `
 function __pob2_json_escape(s)
-  return tostring(s or "")
+  return (tostring(s or "")
     :gsub("\\\\", "\\\\\\\\")
     :gsub('"', '\\\\"')
     :gsub("\\n", "\\\\n")
     :gsub("\\r", "\\\\r")
     :gsub("\\t", "\\\\t")
+    :gsub("%c", function(c) return string.format("\\\\u%04x", c:byte()) end))
 end
 
 function __pob2_num(v)
@@ -299,14 +300,44 @@ function __pob2_num(v)
   return n
 end
 
+-- Socket groups in XML order, captured right after SkillsTab:Load. PoB can merge or drop groups
+-- afterwards, so the decoder's XML group numbers must be mapped onto socketGroupList by identity.
+__pob2_xml_groups = {}
+
 function __pob2_ensure_loaded(reloadXml)
   if reloadXml or not build or not build.calcsTab then
     local f = io.open('/pob2/input.xml', 'r')
     if not f then error('Missing /pob2/input.xml') end
     local xmlText = f:read('*a')
     f:close()
-    loadBuildFromXML(xmlText, 'StudioBuild')
+    local skills = common.classes.SkillsTab
+    local origLoad = skills.Load
+    __pob2_xml_groups = {}
+    skills.Load = function(self, ...)
+      local result = origLoad(self, ...)
+      __pob2_xml_groups = {}
+      for i, g in ipairs(self.socketGroupList or {}) do __pob2_xml_groups[i] = g end
+      return result
+    end
+    local ok, err = pcall(loadBuildFromXML, xmlText, 'StudioBuild')
+    skills.Load = origLoad
+    if not ok then error(err, 0) end
   end
+end
+
+-- Map a decoder (XML-order) group number to its index in the live socketGroupList.
+function __pob2_live_group_index(xmlIdx)
+  local list = build.skillsTab.socketGroupList or {}
+  local g = __pob2_xml_groups[xmlIdx]
+  if not g then
+    -- Groups were not captured (no XML-order data): fall back to the raw index.
+    if next(__pob2_xml_groups) == nil then return list[xmlIdx] and xmlIdx or nil end
+    return nil
+  end
+  for i, live in ipairs(list) do
+    if live == g then return i end
+  end
+  return nil
 end
 
 function __pob2_active_skill_name(sgIdx)
@@ -423,23 +454,28 @@ function __pob2_run_calc(reloadXml, includeGroups, includeFlasksOff)
   local baseChaos = __pob2_num(out.ChaosMaximumHitTaken)
   local function evalWhatIf(label, modText, isCombined)
     local prevCustom = build.configTab.input.customMods or ''
-    build.configTab.input.customMods = prevCustom .. '\\n' .. modText
-    build.configTab:BuildModList()
-    build.buildFlag = true
-    runCallback('OnFrame')
-    local wOut = build.calcsTab.mainOutput or {}
-    local newDps = __pob2_num(wOut.CombinedDPS or wOut.TotalDPS)
-    local newEhp = __pob2_num(wOut.TotalEHP)
-    local newPhys = __pob2_num(wOut.PhysicalMaximumHitTaken)
-    local newChaos = __pob2_num(wOut.ChaosMaximumHitTaken)
-    local dpsPct = baseCombined > 0 and ((newDps - baseCombined) / baseCombined * 100) or 0
-    local ehpPct = baseEhp > 0 and ((newEhp - baseEhp) / baseEhp * 100) or 0
-    local physPct = basePhys > 0 and ((newPhys - basePhys) / basePhys * 100) or 0
-    local chaosPct = baseChaos > 0 and ((newChaos - baseChaos) / baseChaos * 100) or 0
+    local newDps, newEhp, newPhys, newChaos
+    -- The build stays loaded across messages: always restore customMods, even if the calc throws.
+    local ok, err = pcall(function()
+      build.configTab.input.customMods = prevCustom .. '\\n' .. modText
+      build.configTab:BuildModList()
+      build.buildFlag = true
+      runCallback('OnFrame')
+      local wOut = build.calcsTab.mainOutput or {}
+      newDps = __pob2_num(wOut.CombinedDPS or wOut.TotalDPS)
+      newEhp = __pob2_num(wOut.TotalEHP)
+      newPhys = __pob2_num(wOut.PhysicalMaximumHitTaken)
+      newChaos = __pob2_num(wOut.ChaosMaximumHitTaken)
+    end)
     build.configTab.input.customMods = prevCustom
     build.configTab:BuildModList()
     build.buildFlag = true
     runCallback('OnFrame')
+    if not ok then error(err, 0) end
+    local dpsPct = baseCombined > 0 and ((newDps - baseCombined) / baseCombined * 100) or 0
+    local ehpPct = baseEhp > 0 and ((newEhp - baseEhp) / baseEhp * 100) or 0
+    local physPct = basePhys > 0 and ((newPhys - basePhys) / basePhys * 100) or 0
+    local chaosPct = baseChaos > 0 and ((newChaos - baseChaos) / baseChaos * 100) or 0
     return string.format(
       '{"label":"%s","combined":%s,"new_dps":%.2f,"new_ehp":%.2f,"dps_delta_pct":%.2f,"ehp_delta_pct":%.2f,"phys_max_hit_delta_pct":%.2f,"chaos_max_hit_delta_pct":%.2f}',
       __pob2_json_escape(label), isCombined and "true" or "false", newDps, newEhp, dpsPct, ehpPct, physPct, chaosPct
@@ -479,15 +515,17 @@ function __pob2_run_calc(reloadXml, includeGroups, includeFlasksOff)
         end
       end
     end
-    build.buildFlag = true
-    runCallback('OnFrame')
-    local offOut = build.calcsTab.mainOutput or {}
-    flasksOffJson = __pob2_defences_json(offOut)
+    local ok, err = pcall(function()
+      build.buildFlag = true
+      runCallback('OnFrame')
+      flasksOffJson = __pob2_defences_json(build.calcsTab.mainOutput or {})
+    end)
     for slotName, _ in pairs(toggled) do
       build.itemsTab.slots[slotName].active = true
     end
     build.buildFlag = true
     runCallback('OnFrame')
+    if not ok then error(err, 0) end
   end
 
   return string.format(
@@ -769,7 +807,13 @@ __pob2_support_state = nil
 
 function __pob2_support_prepare(reloadXml, sgIdx)
   __pob2_ensure_loaded(reloadXml)
-  sgIdx = tonumber(sgIdx) or build.mainSocketGroup or 1
+  local xmlIdx = tonumber(sgIdx)
+  if xmlIdx then
+    sgIdx = __pob2_live_group_index(xmlIdx)
+    if not sgIdx then error('Selected socket group is not active in PoB (it may have been merged into another group).') end
+  else
+    sgIdx = build.mainSocketGroup or 1
+  end
   local sg = build.skillsTab.socketGroupList and build.skillsTab.socketGroupList[sgIdx]
   if not sg or not sg.displaySkillList or not sg.displaySkillList[1] then
     error('Selected socket group has no active skill.')
@@ -807,6 +851,7 @@ function __pob2_support_prepare(reloadXml, sgIdx)
 
   __pob2_support_state = {
     sgIdx = sgIdx,
+    xmlIdx = xmlIdx,
     sg = sg,
     skillName = skillName,
     showAverage = showAvg,
@@ -825,7 +870,7 @@ function __pob2_support_prepare(reloadXml, sgIdx)
   end
   return string.format(
     '{"skill":"%s","socket_group":%d,"compatible_count":%d,"base_combined_dps":%.2f,"base_total_dps":%.2f,"base_mana_cost":%.2f,"current_supports":[%s]}',
-    __pob2_json_escape(skillName), sgIdx, #candidates, baseCombined, baseTotal, baseMana, table.concat(curSupJson, ',')
+    __pob2_json_escape(skillName), xmlIdx or sgIdx, #candidates, baseCombined, baseTotal, baseMana, table.concat(curSupJson, ',')
   )
 end
 
@@ -928,7 +973,7 @@ function __pob2_support_finish()
 
   local json = string.format(
     '{"skill":"%s","socket_group":%d,"show_average":%s,"compatible_count":%d,"upgrade_count":%d,"base_combined_dps":%.2f,"base_total_dps":%.2f,"base_mana_cost":%.1f,"current_supports":[%s],"top_supports":[%s],"standard_supports":[%s]}',
-    __pob2_json_escape(st.skillName), st.sgIdx, st.showAverage and 'true' or 'false', #st.candidates, #st.results,
+    __pob2_json_escape(st.skillName), st.xmlIdx or st.sgIdx, st.showAverage and 'true' or 'false', #st.candidates, #st.results,
     st.baseCombined, st.baseTotal, st.baseMana,
     table.concat(curSupJson, ','),
     table.concat(allTop, ','),
@@ -1100,6 +1145,7 @@ function __pob2_suggest_upgrade(reloadXml, slotChoice)
   local reason = ''
 
   if not targetSlot or targetSlot == '' or targetSlot == 'auto' then
+    targetSlot = nil
     local bestScore = 1e9
     local candidates = {}
     for _, slot in ipairs(build.itemsTab.orderedSlots or {}) do

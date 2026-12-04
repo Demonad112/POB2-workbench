@@ -191,13 +191,17 @@
     const rawBytes = base64UrlToUint8Array(trimmed);
     let xml = '';
     let warning = null;
+    let truncated = false;
 
     try {
       xml = global.pako.inflate(rawBytes, { to: 'string' });
+      // pako returns undefined (no throw) for a stream that simply ends early.
+      if (typeof xml !== 'string') throw new Error('incomplete zlib stream');
     } catch (err) {
       // Tolerant streaming recovery for truncated zlib payloads
       try {
-        const inflator = new global.pako.Inflate({ to: 'string' });
+        // Small chunks: pako only emits completed chunks, so the default 64 KB would recover nothing.
+        const inflator = new global.pako.Inflate({ to: 'string', chunkSize: 1024 });
         inflator.push(rawBytes, false);
         const partial = typeof inflator.result === 'string'
           ? inflator.result
@@ -206,6 +210,7 @@
           throw new Error(`Zlib decompression failed: ${err.message || err}`);
         }
         xml = partial;
+        truncated = true;
         warning = 'Truncated zlib stream detected; recovered partial PoB2 XML.';
       } catch (innerErr) {
         throw new Error(`Could not decompress PoB2 code (${innerErr.message || innerErr}). Verify the full code was copied.`);
@@ -217,8 +222,10 @@
     const pad = cleaned.length % 4;
     const normalizedCode = pad ? cleaned + '='.repeat(4 - pad) : cleaned;
 
-    return { xml, warning, normalizedCode };
+    return { xml, warning, normalizedCode, truncated };
   }
+
+  const XML_RECOVERY_WARNING = 'XML was truncated or malformed; decoded all recoverable sections.';
 
   function parseXmlTolerant(xmlText) {
     const parser = new DOMParser();
@@ -281,7 +288,7 @@
 
     return {
       root,
-      warning: 'XML was truncated or malformed; decoded all recoverable sections.',
+      warning: XML_RECOVERY_WARNING,
     };
   }
 
@@ -659,10 +666,15 @@
   }
 
   function decodeAndParse(input) {
-    const { xml, warning, normalizedCode } = decodePobInput(input);
+    const { xml, warning, normalizedCode, truncated } = decodePobInput(input);
     const data = extractBuildData(xml);
     if (warning) data.warnings.unshift(warning);
-    data.raw_xml = xml;
+    // Never hand partial XML to the engines, exports or Workbench: they would calculate a
+    // different build than the one the user copied. The static view still shows what decoded.
+    const partial = truncated || data.warnings.includes(XML_RECOVERY_WARNING);
+    data.partial = partial;
+    data.raw_xml = partial ? '' : xml;
+    if (partial) data.warnings.push('Engine calculations and XML export are disabled for this partial build. Re-copy the full share code.');
     data.normalized_code = normalizedCode;
     return data;
   }

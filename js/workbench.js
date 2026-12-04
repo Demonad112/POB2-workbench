@@ -55,7 +55,8 @@
   }
 
   function provenance(result) {
-    const version = result.pob_version || 'version unavailable';
+    // Headless PoB reports '?' when it cannot read its manifest.
+    const version = result.pob_version && result.pob_version !== '?' ? result.pob_version : 'version unavailable';
     return `Native Lua · PoB2 ${version}${result.pob_commit ? ' · ' + result.pob_commit.slice(0, 7) : ''}`;
   }
 
@@ -107,6 +108,14 @@
     ].filter(([, value]) => Number.isFinite(value)).map(([label, value]) => `${label} ${signed(value)}`).join(' · ') || 'Unavailable';
   }
 
+  // PoB exports FullDPSSkill as stat="3x Name" with value = dps * count; split it like native rows.
+  function savedContribution(row) {
+    const match = /^(\d+(?:\.\d+)?)x (.+)$/.exec(row.skill || '');
+    const count = match ? Number(match[1]) : 1;
+    const total = Number(row.dps);
+    return { ...row, name: match ? match[2] : row.skill, count, total, dps: Number.isFinite(total) && count ? total / count : row.dps };
+  }
+
   function renderDps() {
     const output = profile();
     const isImported = state.scenario === 'imported';
@@ -116,7 +125,7 @@
     const source = isImported
       ? (saved === state.original ? 'As Imported · Saved in PoB export' : 'Working build · Imported combat settings')
       : labels[state.scenario] + ' · Calculated Full DPS';
-    const contributions = isImported ? saved.full_dps_skills.map((row) => ({ ...row, name: row.skill, total: row.dps })) : output?.contributions || [];
+    const contributions = isImported ? saved.full_dps_skills.map(savedContribution) : output?.contributions || [];
     const baseline = state.result?.baseline;
     const rows = contributions.map((row) => `<tr><th scope="row">${escape(row.name)}</th><td>${escape(row.part || row.source || '—')}</td><td>${fmt(row.count)}</td><td>${fmt(row.total)}</td></tr>`);
     $('wbDps').innerHTML = `<div class="wb-dps-summary">
@@ -229,7 +238,7 @@
     render();
     const results = await Promise.allSettled([
       PoB2LiveEngine.runWorkbench(xml, { operation: 'parity' }, signal),
-      PoB2LiveEngine.runWasmParity(xml),
+      PoB2LiveEngine.runWasmParity(xml, signal),
     ]);
     ensureCurrent(signal);
     const [native, wasm] = results.map((result) => result.value);
@@ -743,6 +752,8 @@
   $('wbCancel').addEventListener('click', () => {
     job?.abort();
     job = null;
+    // run()'s finally only resets state for the job it still owns, so clear it here.
+    state.runningRank = null;
     state.message = 'Stopped waiting. The worker may still be finishing the request.';
     render();
   });
