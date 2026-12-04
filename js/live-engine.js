@@ -37,9 +37,11 @@
   }
 
   function saveConfig(endpoint, token) {
+    const cleanEndpoint = String(endpoint || '').trim().replace(/\/+$/, '');
     const clean = {
-      endpoint: String(endpoint || '').trim().replace(/\/+$/, ''),
-      token: String(token || '').trim(),
+      endpoint: cleanEndpoint,
+      // A token only belongs to a user-supplied worker; never keep one without its endpoint.
+      token: cleanEndpoint ? String(token || '').trim() : '',
     };
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
@@ -159,6 +161,11 @@
     workerInfo = null;
   }
 
+  // Only send the saved token to the endpoint it was saved for, never to the hosted default.
+  function tokenFor(endpoint, cfg) {
+    return cfg.endpoint && endpoint === cfg.endpoint ? cfg.token : '';
+  }
+
   function buildHeaders(token) {
     const headers = { 'Content-Type': 'application/json' };
     if (token) headers['Authorization'] = `Bearer ${token}`;
@@ -203,7 +210,7 @@
     }
     const promise = fetchWithTimeout(`${ep}/health`, {
       method: 'GET',
-      headers: cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {},
+      headers: tokenFor(ep, cfg) ? { Authorization: `Bearer ${tokenFor(ep, cfg)}` } : {},
     }, 65000)
       .then((res) => ({ ok: res.ok, status: res.status }))
       .catch((err) => ({ ok: false, error: err && err.message ? err.message : String(err) }))
@@ -336,7 +343,7 @@
     try {
       response = await fetchWithTimeout(`${endpoint}/api/workbench`, {
         method: 'POST',
-        headers: buildHeaders(config.token),
+        headers: buildHeaders(tokenFor(endpoint, config)),
         body: JSON.stringify({ ...request, xml }),
         signal,
       });
@@ -399,7 +406,7 @@
     const ep = getAutoConfigEndpoint();
     const res = await fetchWithTimeout(`${ep}${path}`, {
       method: 'POST',
-      headers: buildHeaders(cfg.token),
+      headers: buildHeaders(tokenFor(ep, cfg)),
       body: JSON.stringify(body || {}),
     });
     const text = await res.text();

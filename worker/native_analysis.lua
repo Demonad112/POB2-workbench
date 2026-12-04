@@ -7,6 +7,7 @@ function M.array(t) return setmetatable(t or {}, {__jsontype="array"}) end
 function M.strip(s) return tostring(s):gsub("%^x%x%x%x%x%x%x",""):gsub("%^%d","") end
 function M.init() end
 function M.load(xml)
+  launch.promptMsg = nil
   local ok, err = pcall(function()
     loadBuildFromXML(xml, "StudioBuild")
     runCallback("OnFrame")
@@ -85,10 +86,14 @@ function M.run(xml, opts)
     local ms=build.calcsTab.mainEnv and build.calcsTab.mainEnv.player.mainSkill
     mainSkill={group=build.mainSocketGroup,skill=ms and ms.activeEffect and ms.activeEffect.grantedEffect.name}
   end
-  local result
-  if opts.include_groups then result = groups.run(M,xml,snapshot)
-  else snapshot(M.load(xml)) end
+  -- Always restore M.load, even when a run errors: otherwise the next request in this
+  -- daemon inherits this request's overrides and the wrapper chain keeps growing.
+  local ok, result = pcall(function()
+    if opts.include_groups then return groups.run(M,xml,snapshot) end
+    snapshot(M.load(xml))
+  end)
   M.load=plain
+  if not ok then error(result, 0) end
   local rows=M.array()
   for _,row in ipairs(result and result.rows or {}) do
     row.total_dps=row.TotalDPS
