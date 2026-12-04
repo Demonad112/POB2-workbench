@@ -125,7 +125,7 @@
     if (audit.inflated) {
       wrap.className = 'ac-audit-banner is-warning';
       wrap.innerHTML = `
-        <strong>FullDPS Inflation Warning (${audit.included_count} active groups included)</strong>
+        <strong>FullDPS Inflation Warning (${escapeHtml(audit.included_count)} active groups included)</strong>
         <p>${escapeHtml(audit.warning || '')}</p>
         <div class="ac-audit-chips">
           ${(audit.competing_spammed_skills || []).length ? `<span><strong>Competing Active:</strong> ${escapeHtml(audit.competing_spammed_skills.join(', '))}</span>` : ''}
@@ -136,7 +136,7 @@
       `;
     } else {
       wrap.className = 'ac-audit-banner is-ok';
-      wrap.innerHTML = `<strong>FullDPS Audit Clean:</strong> ${audit.included_count} active group(s) flagged <code>includeInFullDPS</code> with no competing spammed skills detected.`;
+      wrap.innerHTML = `<strong>FullDPS Audit Clean:</strong> ${escapeHtml(audit.included_count)} active group(s) flagged <code>includeInFullDPS</code> with no competing spammed skills detected.`;
     }
   }
 
@@ -369,7 +369,7 @@
     wrap.hidden = false;
     tbody.innerHTML = applyData.groups.map((g) => `
       <tr class="${g.is_main ? 'ac-row-main' : ''}">
-        <td>${g.group}</td>
+        <td>${escapeHtml(g.group)}</td>
         <td><strong>${escapeHtml(g.skill)}</strong>${g.is_main ? ' <span class="ac-badge ac-badge-enable">Main</span>' : ''}</td>
         <td class="num">${fmtNum(g.total_dps)}</td>
         <td class="num">${fmtNum(g.combined_dps)}</td>

@@ -133,7 +133,7 @@
       <div class="wb-scope-list">${groups.map((row) => {
         const included = state.scope[row.xml_index] ?? row.included;
         const canEdit = row.xml_index && row.group && row.enabled && row.active_count > 0;
-        return `<label class="wb-check"><input type="checkbox" data-wb-scope="${row.xml_index || ''}"${included ? ' checked' : ''}${canEdit ? '' : ' disabled'}>
+        return `<label class="wb-check"><input type="checkbox" data-wb-scope="${escape(row.xml_index || '')}"${included ? ' checked' : ''}${canEdit ? '' : ' disabled'}>
           <span>${escape(row.skill)} <small>Group ${fmt(row.xml_index || row.group)} · ×${fmt(row.count || 1)}${row.reason ? ' · ' + escape(row.reason) : row.enabled ? '' : ' · Disabled'}</small></span></label>`;
       }).join('')}</div>
     </details>` : '';

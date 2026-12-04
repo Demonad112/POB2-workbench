@@ -41,6 +41,9 @@ ALLOWED_ORIGIN = os.environ.get("ALLOWED_ORIGIN", "*").strip()
 CALC_TIMEOUT = int(os.environ.get("CALC_TIMEOUT", "90"))
 BOOT_TIMEOUT = int(os.environ.get("BOOT_TIMEOUT", "45"))
 MAX_BODY_BYTES = 2_000_000
+MAX_XML_BYTES = 10_000_000  # cap on inflated share-code XML (zip-bomb guard)
+MAX_WHAT_IF_MODS = 20
+MAX_WHAT_IF_MOD_LEN = 300
 MAX_CACHE_ENTRIES = 64
 LUA_DRIVER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "headless_calc.lua")
 
@@ -94,14 +97,42 @@ def decode_pob2_code(code: str) -> str:
     except Exception as exc:
         raise InputValidationError(f"Invalid PoB2 share code: Base64 decode failed ({exc}).") from exc
     try:
-        xml_bytes = zlib.decompress(compressed)
+        inflater = zlib.decompressobj()
+        xml_bytes = inflater.decompress(compressed, MAX_XML_BYTES)
     except Exception as exc:
         raise InputValidationError(f"Invalid PoB2 share code: zlib decompress failed ({exc}).") from exc
+    if not inflater.eof:
+        if inflater.unconsumed_tail:
+            raise InputValidationError(
+                f"Invalid PoB2 share code: decompressed XML exceeds {MAX_XML_BYTES} bytes."
+            )
+        raise InputValidationError("Invalid PoB2 share code: zlib stream is truncated.")
+    if inflater.unconsumed_tail:
+        raise InputValidationError(
+            f"Invalid PoB2 share code: decompressed XML exceeds {MAX_XML_BYTES} bytes."
+        )
     try:
         xml_text = xml_bytes.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise InputValidationError(f"Invalid PoB2 share code: UTF-8 decode failed ({exc}).") from exc
     return validate_pob2_xml(xml_text)
+
+
+def validate_what_if_mods(value) -> list:
+    """What-if mods must be a short list of short strings; each costs two full recalcs."""
+    if value is None or value == []:
+        return []
+    if not isinstance(value, list):
+        raise ValueError("what_if_mods must be a list of strings")
+    if len(value) > MAX_WHAT_IF_MODS:
+        raise ValueError(f"what_if_mods accepts at most {MAX_WHAT_IF_MODS} entries")
+    mods = []
+    for m in value:
+        if not isinstance(m, str) or len(m) > MAX_WHAT_IF_MOD_LEN or "\n" in m or "\r" in m:
+            raise ValueError(f"Each what_if_mod must be a single-line string of at most {MAX_WHAT_IF_MOD_LEN} characters")
+        if m.strip():
+            mods.append(m.strip())
+    return mods
 
 
 def validate_pob2_xml(xml_text: str) -> str:
@@ -212,14 +243,20 @@ class LuaJitDaemon:
             bufsize=0,
         )
         deadline = time.monotonic() + self.boot_timeout
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                self._kill_locked()
-                raise RuntimeError(f"LuaJIT daemon failed to become ready within {self.boot_timeout}s.")
-            line = self._read_line_with_timeout(remaining)
-            if "__POB2_READY__" in line:
-                return
+        try:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(cmd="luajit --daemon", timeout=self.boot_timeout)
+                line = self._read_line_with_timeout(remaining)
+                if "__POB2_READY__" in line:
+                    return
+        except subprocess.TimeoutExpired:
+            self._kill_locked()
+            raise RuntimeError(f"LuaJIT daemon failed to become ready within {self.boot_timeout}s.") from None
+        except BaseException:
+            self._kill_locked()
+            raise
 
     def _send_locked(self, req_obj: dict) -> dict:
         if not self.is_alive():
@@ -229,17 +266,26 @@ class LuaJitDaemon:
         self.proc.stdin.flush()
 
         deadline = time.monotonic() + self.calc_timeout
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                self._kill_locked()
-                self.restarts += 1
-                raise subprocess.TimeoutExpired(cmd="luajit --daemon", timeout=self.calc_timeout)
-            line = self._read_line_with_timeout(remaining)
-            if line.startswith("__POB2_RESULT__"):
-                return json.loads(line[len("__POB2_RESULT__"):].strip())
-            if line.startswith("__POB2_ERROR__"):
-                raise RuntimeError(line[len("__POB2_ERROR__"):].strip())
+        try:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(cmd="luajit --daemon", timeout=self.calc_timeout)
+                line = self._read_line_with_timeout(remaining)
+                if line.startswith("__POB2_RESULT__"):
+                    return json.loads(line[len("__POB2_RESULT__"):].strip())
+                if line.startswith("__POB2_ERROR__"):
+                    raise RuntimeError(line[len("__POB2_ERROR__"):].strip())
+        except subprocess.TimeoutExpired:
+            # The daemon is still mid-job: its eventual output would be read as the
+            # next request's result. Kill it so the next request starts clean.
+            self._kill_locked()
+            self.restarts += 1
+            raise
+        except json.JSONDecodeError as exc:
+            self._kill_locked()
+            self.restarts += 1
+            raise RuntimeError(f"LuaJIT daemon returned malformed result: {exc}") from exc
 
     def request(self, op: str, xml_text: str, extra: dict = None, what_if_mods: list = None, cacheable: bool = True) -> dict:
         extra = extra or {}
@@ -583,8 +629,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/calc":
-                what_if_mods = payload.get("what_if_mods") or []
                 try:
+                    what_if_mods = validate_what_if_mods(payload.get("what_if_mods"))
                     options = analysis_options(payload)
                 except ValueError as exc:
                     self._send_json(400, {"error": str(exc)})

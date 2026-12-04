@@ -160,6 +160,83 @@ class TestDaemonLockingAndCache(unittest.TestCase):
         self.assertEqual(d.cache_hits, 1)
 
 
+FAKE_DAEMON = r"""
+import json, sys, time
+print("__POB2_READY__", flush=True)
+for line in sys.stdin:
+    req = json.loads(line)
+    if req.get("tag") == "slow":
+        time.sleep(float(req.get("sleep", 3)))
+    print("__POB2_RESULT__" + json.dumps({"tag": req.get("tag")}), flush=True)
+"""
+
+
+class TestDaemonTimeoutRecovery(unittest.TestCase):
+    """A timed-out request must not leave its late result for the next request to read."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        (root / "src").mkdir()
+        self.script = root / "fake_daemon.py"
+        self.script.write_text(FAKE_DAEMON)
+        real_popen = server.subprocess.Popen
+        script = str(self.script)
+
+        def popen(argv, **kw):
+            return real_popen([sys.executable, script], **kw)
+
+        self.patcher = mock.patch.object(server.subprocess, "Popen", side_effect=popen)
+        self.patcher.start()
+        self.daemon = server.LuaJitDaemon(str(root), "driver.lua", boot_timeout=5, calc_timeout=1)
+
+    def tearDown(self):
+        self.daemon.shutdown()
+        self.patcher.stop()
+        self.tmp.cleanup()
+
+    def test_timeout_kills_daemon_and_next_request_gets_its_own_result(self):
+        with self.assertRaises(server.subprocess.TimeoutExpired):
+            self.daemon.request("calc", SAMPLE_XML, extra={"tag": "slow", "sleep": 2}, cacheable=False)
+        self.assertEqual(self.daemon.restarts, 1)
+        self.assertFalse(self.daemon.is_alive())
+        time.sleep(1.5)  # long enough for a surviving daemon to emit the stale "slow" line
+        res = self.daemon.request("calc", SAMPLE_XML, extra={"tag": "fast"}, cacheable=False)
+        self.assertEqual(res, {"tag": "fast"})
+
+    def test_boot_timeout_raises_and_kills(self):
+        self.script.write_text("import time\ntime.sleep(30)\n")
+        self.daemon.boot_timeout = 1
+        with self.assertRaises(RuntimeError):
+            self.daemon.request("calc", SAMPLE_XML, extra={"tag": "x"}, cacheable=False)
+        self.assertIsNone(self.daemon.proc)
+
+
+class TestInputLimits(unittest.TestCase):
+    def test_decode_rejects_zip_bomb(self):
+        import base64, zlib
+        bomb = zlib.compress(b"<PathOfBuilding2>" + b" " * (server.MAX_XML_BYTES + 10), 9)
+        code = base64.urlsafe_b64encode(bomb).decode().rstrip("=")
+        with self.assertRaisesRegex(server.InputValidationError, "exceeds"):
+            server.decode_pob2_code(code)
+
+    def test_decode_rejects_truncated_stream(self):
+        import base64, zlib
+        data = zlib.compress(SAMPLE_XML.encode() * 4)[:-6]
+        code = base64.urlsafe_b64encode(data).decode().rstrip("=")
+        with self.assertRaises(server.InputValidationError):
+            server.decode_pob2_code(code)
+
+    def test_what_if_mods_validation(self):
+        self.assertEqual(server.validate_what_if_mods(None), [])
+        self.assertEqual(server.validate_what_if_mods([" +10% x ", ""]), ["+10% x"])
+        for bad in ("+10% to Fire Resistance", ["x"] * (server.MAX_WHAT_IF_MODS + 1),
+                    ["x" * (server.MAX_WHAT_IF_MOD_LEN + 1)], [1], ["a\nb"], {"a": 1}):
+            with self.assertRaises(ValueError):
+                server.validate_what_if_mods(bad)
+
+
 class TestHttpEndpoints(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -217,6 +294,17 @@ class TestHttpEndpoints(unittest.TestCase):
         self.assertEqual(captured["options"], {"include_flasks_off": True, "include_groups": False})
         self.assertEqual(captured["mods"], ["+20% to Chaos Resistance"])
 
+    def test_calc_rejects_string_what_if_mods(self):
+        with mock.patch.object(server, "run_pob2_luajit") as run:
+            payload = json.dumps({"xml": SAMPLE_XML, "what_if_mods": "+20% to Chaos Resistance"}).encode()
+            req = urllib.request.Request(self._url("/api/calc"), data=payload,
+                                         headers={"Content-Type": "application/json"}, method="POST")
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req, timeout=5)
+            self.assertEqual(ctx.exception.code, 400)
+            run.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
+
