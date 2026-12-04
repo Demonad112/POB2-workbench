@@ -390,15 +390,19 @@ local function runCleanBaselineProbe(activeOnly)
     probeSet.input.resistancePenalty = importedSet.input.resistancePenalty
   end
 
-  ct:SetActiveConfigSet(probeId, false, true)
-  recalcFrame()
+  -- The daemon is long-lived: run the probe under pcall so the original ConfigSet is
+  -- always reactivated and the probe set deleted, even if a calc or extraction throws.
+  local ok, evidence, catalogue = pcall(function()
+    ct:SetActiveConfigSet(probeId, false, true)
+    recalcFrame()
 
-  local env = build.calcsTab.mainEnv
-  local out = build.calcsTab.mainOutput or {}
-  local catalogue = M.buildCatalogue(importedSet)
+    local env = build.calcsTab.mainEnv
+    local out = build.calcsTab.mainOutput or {}
+    local cat = M.buildCatalogue(importedSet)
 
-  -- Extract active-scope evidence while clean probe is active
-  local evidence = M._extractActiveScopeFromEnv(env, out, importedSet, catalogue)
+    -- Extract active-scope evidence while clean probe is active
+    return M._extractActiveScopeFromEnv(env, out, importedSet, cat), cat
+  end)
 
   -- Remove temporary probe set and restore original active ConfigSet
   local orderIdx = nil
@@ -412,6 +416,7 @@ local function runCleanBaselineProbe(activeOnly)
     ct.configSets[probeId] = nil
   end
   recalcFrame()
+  if not ok then error(evidence, 0) end
 
   return evidence, catalogue
 end
@@ -838,10 +843,16 @@ local function hasSkill(ev, nameLower)
   return ev.active_skill_names and ev.active_skill_names[nameLower] == true
 end
 
+-- Whole-word match, so "rage" matches "Rage" / "Rage II" but not "Rageforged".
+local function wordPadded(s)
+  return " " .. (s:lower():gsub("[^%w']+", " ")) .. " "
+end
+
 local function hasSupport(ev, nameLower)
+  local needle = wordPadded(nameLower)
   for _, sg in ipairs(ev.active_skills or {}) do
     for _, sup in ipairs(sg.supports or {}) do
-      if sup:lower():find(nameLower, 1, true) then
+      if wordPadded(sup):find(needle, 1, true) then
         return true, sup, sg
       end
     end

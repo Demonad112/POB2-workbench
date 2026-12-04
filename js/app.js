@@ -9,6 +9,8 @@
 
   const RECENT_KEY = 'pob2_workbench_recent_v1';
   let currentBuild = null;
+  // Bumped whenever currentBuild is replaced; async results captured under an older value are dropped.
+  let buildGeneration = 0;
   let compareBuildA = null;
   let compareBuildB = null;
   let currentMode = 'mapping';
@@ -141,8 +143,10 @@
       const resolved = await PoB2Decoder.resolvePobInput(rawText);
       const data = PoB2Decoder.decodeAndParse(resolved);
       currentBuild = data;
+      buildGeneration++;
       PoB2Workbench.load(data, (workingBuild) => {
         currentBuild = workingBuild;
+        buildGeneration++;
         renderAll();
       });
       activeGearFilter = 'All';
@@ -1402,7 +1406,14 @@
   }
 
   async function handleHashNavigation() {
-    const payload = PoB2Decoder.parseHashPayload(window.location.hash);
+    let payload;
+    try {
+      // decodeURIComponent throws URIError on a malformed % escape in a pasted link.
+      payload = PoB2Decoder.parseHashPayload(window.location.hash);
+    } catch (err) {
+      showError('This share link is malformed. Copy the full link or paste the PoB2 code directly.');
+      return false;
+    }
     if (!payload) return false;
     if (payload.type === 'build') {
       $('codeInput').value = payload.code;
@@ -1545,12 +1556,14 @@
             badge.textContent = 'Recalculating via WASM…';
             badge.className = 'tag-chip tag-mode';
           }
+          const generation = buildGeneration;
           try {
             const data = await PoB2LiveEngine.runLiveCalculation(currentBuild.raw_xml, {
               includeGroups: false,
               includeFlasksOff: true,
             });
-            if (data && data.flasks_off_defences) {
+            // Only attach the result to the build it was calculated for.
+            if (generation === buildGeneration && data && data.flasks_off_defences) {
               currentBuild._wasmFlasksOffDefences = data.flasks_off_defences;
             }
           } catch (_) {
@@ -1912,6 +1925,7 @@
           ? 'Loading WASM…'
           : 'Calculating…';
 
+        const generation = buildGeneration;
         try {
           const whatIfMods = ($('whatIfInput')?.value || '')
             .split(/\r?\n/)
@@ -1930,6 +1944,11 @@
           });
 
           refreshEngineStatusUi();
+          if (generation !== buildGeneration) {
+            // A different build was loaded while this one calculated; don't render its numbers.
+            updateLiveProgress(null);
+            return;
+          }
           if (data.flasks_off_defences) {
             currentBuild._wasmFlasksOffDefences = data.flasks_off_defences;
             renderBossReadiness();
@@ -2031,6 +2050,7 @@
           setTimeout(() => updateLiveProgress(null), 1200);
         } catch (err) {
           updateLiveProgress(null);
+          if (generation !== buildGeneration) return;
           errEl.hidden = false;
           errEl.textContent = err.message || String(err);
         } finally {
@@ -2080,7 +2100,7 @@
         if (!lastLiveCalcData || !currentBuild) return;
         const { fmtCompact, fmtNum } = PoB2Optimizer;
         const lines = [
-          `## Live PoB2 Calculation — ${currentBuild.build_name || currentBuild.ascendancy || currentBuild.class_name || 'Build'}`,
+          `## Live PoB2 Calculation — ${[currentBuild.character?.ascendancy || currentBuild.character?.class, currentBuild.character?.level && 'Lv ' + currentBuild.character.level].filter(Boolean).join(' ') || 'Build'}`,
           '',
           '### Per-Skill `--groups` Breakdown',
           '| Grp | Skill | Type | TotalDPS | CombinedDPS | Avg Hit | Speed |',
@@ -2138,22 +2158,28 @@
     renderRecentBuilds();
     populateCompareRecentSelects();
 
-    const loadedFromHash = await handleHashNavigation();
-    if (loadedFromHash) return;
+    try {
+      const loadedFromHash = await handleHashNavigation();
+      if (loadedFromHash) return;
 
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('compare') === 'sample') {
-      loadSampleCompare();
-      return;
-    }
-    if (params.get('sample') === '1') {
-      const code = PoB2SampleBuild.getShareCode();
-      await loadBuildFromText(code);
-      const tab = params.get('tab');
-      if (tab) {
-        const btn = document.querySelector(`.tab-btn[data-tab="${CSS.escape(tab)}"]`);
-        if (btn) btn.click();
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('compare') === 'sample') {
+        loadSampleCompare();
+        return;
       }
+      if (params.get('sample') === '1') {
+        const code = PoB2SampleBuild.getShareCode();
+        await loadBuildFromText(code);
+        const tab = params.get('tab');
+        if (tab) {
+          const btn = document.querySelector(`.tab-btn[data-tab="${CSS.escape(tab)}"]`);
+          if (btn) btn.click();
+        }
+      }
+    } catch (err) {
+      // A malformed #hash or ?tab= must not leave the page half-initialised.
+      console.warn('Startup link handling failed:', err);
+      showError('Could not open the build from this link. Paste the PoB2 code directly.');
     }
   });
 })();

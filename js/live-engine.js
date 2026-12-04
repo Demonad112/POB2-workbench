@@ -12,7 +12,7 @@
 
   const STORAGE_KEY = 'pob2_studio_live_engine_v1';
   const HOSTED_RENDER_ENDPOINT = 'https://pob2-workbench-worker.onrender.com';
-  const WORKER_SCRIPT = 'js/pob2-wasm-worker.js?v=parity1';
+  const WORKER_SCRIPT = 'js/pob2-wasm-worker.js?v=p1';
   const HTTP_TIMEOUT_MS = 75000;
   const WARMUP_TTL_MS = 4 * 60 * 1000;
   const warmupState = new Map();
@@ -119,11 +119,22 @@
     return worker;
   }
 
-  function postWorkerRequest(payload) {
+  // An aborted request stops waiting and ignores its late reply. The WASM VM itself cannot be
+  // interrupted, so the worker still finishes the current job before it starts the next one.
+  function postWorkerRequest(payload, signal) {
+    if (signal?.aborted) return Promise.reject(new DOMException('Cancelled', 'AbortError'));
     const w = ensureWorker();
     const id = ++reqSeq;
     return new Promise((resolve, reject) => {
-      pending.set(id, { resolve, reject });
+      const onAbort = () => {
+        if (pending.delete(id)) reject(new DOMException('Cancelled', 'AbortError'));
+      };
+      const settle = (fn) => (value) => {
+        signal?.removeEventListener('abort', onAbort);
+        fn(value);
+      };
+      pending.set(id, { resolve: settle(resolve), reject: settle(reject) });
+      signal?.addEventListener('abort', onAbort, { once: true });
       w.postMessage({ ...payload, id });
     });
   }
@@ -275,7 +286,7 @@
     }
     const unsub = typeof options.onProgress === 'function' ? onProgress(options.onProgress) : null;
     try {
-      const res = await postWorkerRequest(payload);
+      const res = await postWorkerRequest(payload, options.signal);
       workerReady = true;
       return res.data;
     } finally {
@@ -332,8 +343,8 @@
     );
   }
 
-  function runWasmParity(xml) {
-    return runWasmWorkerTask({ type: 'parity', xml });
+  function runWasmParity(xml, signal) {
+    return runWasmWorkerTask({ type: 'parity', xml }, { signal });
   }
 
   async function runWorkbench(xml, request, signal) {

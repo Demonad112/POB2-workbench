@@ -18,6 +18,8 @@
   };
 
   let currentBuild = null;
+  // Bumped on every build load (which also clears results); stale responses are dropped.
+  let buildGeneration = 0;
   let inspectData = null;
   let planData = null;
   let compareData = null;
@@ -392,6 +394,7 @@
   }
 
   async function runFullAnalysis() {
+    const generation = buildGeneration;
     try {
       setBusy(true);
       setStatus('Running native LuaJIT AutoConfig inspect, 5-profile plan, and comparison...', false);
@@ -403,6 +406,7 @@
         global.PoB2LiveEngine.runAutoConfigPlan(base, opts),
         global.PoB2LiveEngine.runAutoConfigCompare(base, opts),
       ]);
+      if (generation !== buildGeneration) return;
 
       inspectData = ins;
       planData = plan;
@@ -418,6 +422,7 @@
       const questCount = plan ? plan.quest_count : 0;
       setStatus(`AutoConfig ready: ${totalOpts} native ConfigOptions discovered, ${questCount} quest inputs preserved, 5 profiles evaluated.`, false);
     } catch (err) {
+      if (generation !== buildGeneration) return;
       setStatus(`AutoConfig failed: ${err && err.message ? err.message : err}`, true);
     } finally {
       setBusy(false);
@@ -425,19 +430,23 @@
   }
 
   async function runApplySelected() {
+    const generation = buildGeneration;
     try {
       setBusy(true);
       setStatus(`Applying ${PROFILE_LABELS[selectedProfile] || selectedProfile} ConfigSet and recalculating all active socket groups...`, false);
       const base = getBuildXmlPayload();
-      applyData = await global.PoB2LiveEngine.runAutoConfigApply(base, {
+      const applied = await global.PoB2LiveEngine.runAutoConfigApply(base, {
         profile: selectedProfile,
         locks: userLocks,
         overrides: userOverrides,
         applyAllProfiles: true,
       });
+      if (generation !== buildGeneration) return;
+      applyData = applied;
       renderApplyResults();
       setStatus(`Applied ${PROFILE_LABELS[selectedProfile] || selectedProfile} (ConfigSet #${applyData.active_config_set_id}; ConfigSet #1 preserved untouched).`, false);
     } catch (err) {
+      if (generation !== buildGeneration) return;
       setStatus(`Apply failed: ${err && err.message ? err.message : err}`, true);
     } finally {
       setBusy(false);
@@ -445,18 +454,22 @@
   }
 
   async function runExportProfiles() {
+    const generation = buildGeneration;
     try {
       setBusy(true);
       setStatus('Serializing native PoB2 XML with untouched ConfigSet #1 + 5 AutoConfig profiles...', false);
       const base = getBuildXmlPayload();
-      exportData = await global.PoB2LiveEngine.runAutoConfigExport(base, {
+      const exported = await global.PoB2LiveEngine.runAutoConfigExport(base, {
         activeProfile: selectedProfile,
         locks: userLocks,
         overrides: userOverrides,
       });
+      if (generation !== buildGeneration) return;
+      exportData = exported;
       renderExportBox();
       setStatus(`Exported valid PoB2 XML (${(exportData.xml || '').length.toLocaleString()} bytes) + Base64url share code with ${(exportData.config_sets || []).length} native ConfigSets.`, false);
     } catch (err) {
+      if (generation !== buildGeneration) return;
       setStatus(`Export failed: ${err && err.message ? err.message : err}`, true);
     } finally {
       setBusy(false);
@@ -531,6 +544,7 @@
 
   function onBuildLoaded(buildData) {
     currentBuild = buildData || null;
+    buildGeneration++;
     inspectData = null;
     planData = null;
     compareData = null;
