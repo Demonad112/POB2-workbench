@@ -34,6 +34,24 @@ jobs:
             node --check "$f" || exit 1
           done
 
+  e2e:
+    name: wasm-e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PLAYWRIGHT_VERSION: "1.63.0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Playwright + Chromium
+        run: |
+          npm install --no-save --no-package-lock "playwright@${PLAYWRIGHT_VERSION}"
+          npx playwright install --with-deps chromium
+      - name: WASM worker end-to-end tests
+        run: node --test tests/e2e/wasm-worker.test.cjs
+
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 30
