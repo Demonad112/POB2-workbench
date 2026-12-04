@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Container smoke test: wait for /health, then run /api/calc (legacy + native analysis) and a
-Workbench review on the bundled sample build.
+"""Container smoke test: wait for /health, then for each bundled sample build run /api/calc
+(legacy + native analysis) and a Workbench review that asserts the resolved class.
 
 Usage: python3 worker/smoke_test.py [endpoint] [--timeout SECONDS]
 Stdlib only. Exits non-zero on any failure.
@@ -18,12 +18,18 @@ import urllib.request
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def sample_xml():
+def sample_xml(name="SAMPLE_XML"):
     with open(os.path.join(REPO_ROOT, "js", "sample-build.js"), encoding="utf-8") as f:
-        match = re.search(r"const SAMPLE_XML = `([\s\S]*?)`;", f.read())
+        match = re.search(rf"const {name} = `([\s\S]*?)`;", f.read())
     if not match:
-        sys.exit("Could not find SAMPLE_XML in js/sample-build.js")
+        sys.exit(f"Could not find {name} in js/sample-build.js")
     return match.group(1)
+
+
+def check(condition, message):
+    """Explicit check (unlike assert, survives python -O / PYTHONOPTIMIZE)."""
+    if not condition:
+        sys.exit(message)
 
 
 def request(url, body=None, timeout=30):
@@ -33,13 +39,24 @@ def request(url, body=None, timeout=30):
         return resp.status, json.loads(resp.read().decode())
 
 
-def post(base, path, body):
-    try:
-        status, data = request(f"{base}{path}", body, timeout=300)
-    except urllib.error.HTTPError as err:
-        sys.exit(f"{path} failed: {err.code} {err.read().decode(errors='replace')[:2000]}")
-    assert status == 200, f"{path}: {status}"
-    return data
+def post(base, path, body, attempts=2):
+    """POST and return parsed JSON. Retries once on a dropped connection or timeout: on a shared
+    instance a request can queue behind a long job on the worker's runtime lock."""
+    for attempt in range(1, attempts + 1):
+        try:
+            status, data = request(f"{base}{path}", body, timeout=300)
+        except urllib.error.HTTPError as err:
+            sys.exit(f"{path} failed: {err.code} {err.read().decode(errors='replace')[:2000]}")
+        except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as exc:
+            if attempt == attempts:
+                sys.exit(f"{path} failed after {attempts} attempts: {exc!r}")
+            print(f"{path}: {exc!r}; retrying", flush=True)
+            time.sleep(5)
+            continue
+        except ValueError as exc:
+            sys.exit(f"{path} returned invalid JSON: {exc}")
+        check(status == 200, f"{path}: HTTP {status}")
+        return data
 
 
 def wait_for_health(base, timeout):
@@ -65,37 +82,49 @@ def main():
     base = args.endpoint.rstrip("/")
 
     health = wait_for_health(base, args.timeout)
-    assert health.get("pob2_src_present") is True, f"PoB2 source missing: {health}"
+    check(health.get("pob2_src_present") is True, f"PoB2 source missing: {health}")
     print(f"/health ok (pob2 {health.get('pob2_commit_short')}, workbench {health.get('workbench_pob2_commit', '')[:7]})")
 
-    try:
-        status, data = request(f"{base}/api/calc", {"xml": sample_xml()}, timeout=300)
-    except urllib.error.HTTPError as err:
-        sys.exit(f"/api/calc failed: {err.code} {err.read().decode(errors='replace')[:2000]}")
-    assert status == 200, status
+    for name in ("SAMPLE_XML", "SAMPLE_XML_UPGRADED"):
+        check_sample(base, name, sample_xml(name))
+
+
+def dump(data):
+    return json.dumps(data)[:2000]
+
+
+def check_sample(base, name, xml):
+    # Legacy calc path.
+    data = post(base, "/api/calc", {"xml": xml})
     groups = data.get("groups") or []
     stats = data.get("defences_live") or data.get("stats") or {}
-    assert groups, f"/api/calc returned no groups: {json.dumps(data)[:2000]}"
-    assert stats, f"/api/calc returned no stats: {json.dumps(data)[:2000]}"
-    assert any((g.get("total_dps") or 0) > 0 for g in groups), f"No group has DPS: {groups}"
-    print(f"/api/calc ok: {len(groups)} groups, {len(stats)} stats, "
+    check(groups, f"{name} /api/calc returned no groups: {dump(data)}")
+    check(stats, f"{name} /api/calc returned no stats: {dump(data)}")
+    check(any((g.get("total_dps") or 0) > 0 for g in groups), f"{name}: no group has DPS: {groups}")
+    print(f"{name} /api/calc ok: {len(groups)} groups, {len(stats)} stats, "
           f"top skill {max(groups, key=lambda g: g.get('total_dps') or 0).get('skill')}")
 
-    # Native analysis path: strict Spec parsing (needs class ids), auto-config trials, FullDPS.
-    data = post(base, "/api/calc", {"xml": sample_xml(), "analysis": True, "include_groups": True, "trials": 2})
-    assert data.get("schema_version"), f"analysis returned no schema_version: {json.dumps(data)[:2000]}"
-    assert data.get("stats"), f"analysis returned no stats: {json.dumps(data)[:2000]}"
-    assert data.get("groups"), f"analysis returned no groups: {json.dumps(data)[:2000]}"
-    print(f"/api/calc analysis ok: schema {data.get('schema_version')}, {len(data['groups'])} groups")
+    # Native analysis path: strict Spec parsing (needs class ids), auto-config suggestion trials, FullDPS.
+    data = post(base, "/api/calc", {"xml": xml, "analysis": True, "include_groups": True,
+                                    "auto_config": "suggest", "trials": 2})
+    check(data.get("schema_version"), f"{name} analysis returned no schema_version: {dump(data)}")
+    check(data.get("stats"), f"{name} analysis returned no stats: {dump(data)}")
+    check(data.get("groups"), f"{name} analysis returned no groups: {dump(data)}")
+    check(data.get("autoConfig"), f"{name} analysis returned no autoConfig suggestions: {dump(data)}")
+    print(f"{name} /api/calc analysis ok: schema {data.get('schema_version')}, {len(data['groups'])} groups")
 
-    # Workbench review runs on the separately pinned workbench PoB2 tree.
-    data = post(base, "/api/workbench", {"xml": sample_xml(), "operation": "review"})
+    # Workbench review runs on the separately pinned workbench PoB2 tree. Both samples are a
+    # Monk/Invoker; asserting the resolved class catches a Spec that loads as the wrong class.
+    data = post(base, "/api/workbench", {"xml": xml, "operation": "review"})
     baseline = data.get("baseline") or {}
-    assert baseline.get("stats"), f"review returned no baseline stats: {json.dumps(data)[:2000]}"
-    assert data.get("groups"), f"review returned no groups: {json.dumps(data)[:2000]}"
-    assert data.get("contract_version") == 1, f"unexpected contract_version: {data.get('contract_version')}"
-    print(f"/api/workbench review ok: main skill {baseline.get('main_skill')}, {len(data['groups'])} groups")
-
+    context = baseline.get("context") or {}
+    check(baseline.get("stats"), f"{name} review returned no baseline stats: {dump(data)}")
+    check(data.get("groups"), f"{name} review returned no groups: {dump(data)}")
+    check(data.get("contract_version") == 1, f"{name}: unexpected contract_version {data.get('contract_version')}")
+    check((context.get("class_name"), context.get("ascendancy_name")) == ("Monk", "Invoker"),
+          f"{name} resolved to {context.get('class_name')}/{context.get('ascendancy_name')}, expected Monk/Invoker")
+    print(f"{name} /api/workbench review ok: {context.get('class_name')}/{context.get('ascendancy_name')}, "
+          f"main skill {baseline.get('main_skill')}, {len(data['groups'])} groups")
 
 if __name__ == "__main__":
     main()
