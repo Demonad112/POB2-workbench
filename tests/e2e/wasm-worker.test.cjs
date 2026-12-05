@@ -357,6 +357,39 @@ test('Go deeper click shows the In-depth value, and it matches Lua parity on a f
   }
 });
 
+test('Picking a scenario preset sends its overrides and shows its beginner copy', { timeout: CALC_TIMEOUT_MS * 2 }, async () => {
+  const fs = require('node:fs');
+  const native = fs.readFileSync(path.join(REPO_ROOT, 'tests', 'fixtures', 'go-deeper', 'sample-calc.json'), 'utf8');
+  const bodies = [];
+  const app = await browser.newPage();
+  app.setDefaultTimeout(CALC_TIMEOUT_MS);
+  await app.route('https://pob2-workbench-worker.onrender.com/**', async (route) => {
+    const req = route.request();
+    const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, Authorization' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    if (req.url().endsWith('/api/calc')) bodies.push(JSON.parse(req.postData()));
+    return route.fulfill({ status: 200, headers, contentType: 'application/json', body: req.url().endsWith('/api/calc') ? native : '{"status":"ok"}' });
+  });
+  try {
+    await app.goto(`${baseUrl}/index.html`);
+    await app.evaluate(() => {
+      window.PoB2Levels.set('advanced');
+      document.getElementById('codeInput').value = window.PoB2SampleBuild.xml;
+      document.getElementById('btnDecode').click();
+    });
+    const dps = app.locator('[data-go-deeper="dps"]');
+    await dps.locator('[data-gd-boss]').selectOption('CappedRes');
+    assert.match(await dps.locator('[data-gd-preset-copy]').textContent(), /resistance cap/);
+    await dps.locator('[data-gd-run]').click();
+    await dps.locator('[data-gd-line]').filter({ hasText: /75% elemental resistance/ }).waitFor();
+    assert.deepEqual(bodies.at(-1).overrides, {
+      enemyIsBoss: 'Pinnacle', enemyFireResist: 75, enemyColdResist: 75, enemyLightningResist: 75,
+    });
+  } finally {
+    await app.close();
+  }
+});
+
 test('Level toggle changes which layers are open, gates scenario controls, and survives a reload', { timeout: CALC_TIMEOUT_MS }, async () => {
   const ctx = await browser.newContext();
   const app = await ctx.newPage();

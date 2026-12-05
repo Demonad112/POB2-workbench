@@ -1,6 +1,6 @@
 /* Go deeper (outline §4, D15/D22): per-card opt-in Lua run for the EHP and skill DPS cards.
    Quick = in-browser WASM calc; In-depth = the native Lua worker's /api/calc under the chosen Scenario
-   (PoB-native enemyIsBoss + enemyLevel overrides, validated by autoconfig_engine.lua). Both use PoB2 rev 5b1fd93.
+   (Scenario presets of PoB-native config overrides, validated by autoconfig_engine.lua). Both use PoB2 rev 5b1fd93.
    Batch 6 (D13): the ranking check re-runs WASM's top support picks in the workbench `compare` op and explains, in
    plain words, where Lua agrees or reorders them; the autoconfig plan (Lua-only) is offered as Go deeper on the
    Configuration Review card. Every Lua call shares the same wake/retry pattern inside the ~90 s budget. */
@@ -11,6 +11,31 @@
   const PARITY_PCT = 0.1; // "Confirmed within 0.1%"
   const VERSION_DIFF_PCT = 1; // saved XML stats vs computed: beyond rounding noise
   const BOSS_LABELS = { None: 'a normal monster', Boss: 'a standard boss', Pinnacle: 'a Pinnacle boss', Uber: 'an Uber Pinnacle boss' };
+
+  // Scenario presets (docs/plans/scenario-presets.md). Native PoB config keys only (D14/D21); ids of the first four equal
+  // their enemyIsBoss value. `rank` presets use enemyIsBoss alone, the only override workbench_request.overlay accepts.
+  const ELE = (n) => ({ enemyFireResist: n, enemyColdResist: n, enemyLightningResist: n });
+  const PRESETS = [
+    { id: '', label: "Build's saved config", overrides: {}, rank: true,
+      copy: "Uses the enemy settings saved in your build, so the numbers match what you see in Path of Building." },
+    { id: 'None', label: 'Normal monster', overrides: { enemyIsBoss: 'None' }, rank: true, words: 'against a normal monster',
+      copy: "An ordinary map monster. Good for judging how fast you clear and how you hold up in regular maps." },
+    { id: 'Boss', label: 'Standard boss', overrides: { enemyIsBoss: 'Boss' }, rank: true, words: 'against a standard boss',
+      copy: "A regular boss: +30% elemental resistances, more armour and evasion than a monster. Expect less damage dealt than on a normal monster." },
+    { id: 'Pinnacle', label: 'Pinnacle boss', overrides: { enemyIsBoss: 'Pinnacle' }, rank: true, words: 'against a Pinnacle boss',
+      copy: "An endgame Guardian or Pinnacle boss: +50% elemental resistances and it hits harder and penetrates. The usual test for 'can I beat this fight?'." },
+    { id: 'Uber', label: 'Uber Pinnacle boss', overrides: { enemyIsBoss: 'Uber' }, rank: true, words: 'against an Uber Pinnacle boss',
+      copy: "The hardest tier: Pinnacle resistances, tougher defences, 70% less damage taken, and the biggest hits. If you survive this, you survive anything." },
+    { id: 'Pinnacle85', label: 'Pinnacle boss, level 85', overrides: { enemyIsBoss: 'Pinnacle', enemyLevel: 85 }, words: 'against a level-85 Pinnacle boss',
+      copy: "A Pinnacle boss at the maximum enemy level (85). It is harder to evade and hits harder than the level the game assumes for your character." },
+    { id: 'Unresisted', label: 'Unresisted enemy (0% resists)', overrides: { enemyIsBoss: 'Pinnacle', ...ELE(0) }, words: 'against an enemy with 0% elemental resistance',
+      copy: "A Pinnacle boss with its resistances stripped to 0%. Shows how much of your damage the boss's resistances are eating; fire, cold and lightning builds gain the most." },
+    { id: 'CappedRes', label: 'Heavily resistant boss (75% resists)', overrides: { enemyIsBoss: 'Pinnacle', ...ELE(75) }, words: 'against a boss with 75% elemental resistance',
+      copy: "A Pinnacle boss pushed to the resistance cap. Shows how well your damage holds up when the target soaks up your element; penetration matters here." },
+  ];
+  const presetById = (id) => PRESETS.find((p) => p.id === id) || PRESETS[0];
+  const presetOptions = (rankOnly) => PRESETS.filter((p) => !rankOnly || p.rank)
+    .map((p) => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join('');
 
   const CARDS = {
     ehp: {
@@ -77,12 +102,15 @@
     document.querySelectorAll('[data-go-deeper] .gd-scenario').forEach((el) => { el.hidden = !isAdvanced(); });
   }
 
+  function wirePresetCopy(root) {
+    const sel = root.querySelector('[data-gd-boss]');
+    sel.addEventListener('change', () => { root.querySelector('[data-gd-preset-copy]').textContent = presetById(sel.value).copy; });
+  }
+
   function scenarioOf(root) {
     if (!isAdvanced()) return {};
-    const boss = root.querySelector('[data-gd-boss]').value;
     const levelRaw = root.querySelector('[data-gd-level]').value.trim();
-    const overrides = {};
-    if (boss) overrides.enemyIsBoss = boss;
+    const overrides = { ...presetById(root.querySelector('[data-gd-boss]').value).overrides };
     if (levelRaw !== '') {
       const lvl = Math.round(Number(levelRaw));
       if (Number.isFinite(lvl) && lvl >= 1 && lvl <= 100) overrides.enemyLevel = lvl;
@@ -91,6 +119,9 @@
   }
 
   function scenarioWords(overrides) {
+    const hit = PRESETS.filter((p) => p.words && Object.keys(p.overrides).every((k) => overrides[k] === p.overrides[k]))
+      .sort((a, b) => Object.keys(b.overrides).length - Object.keys(a.overrides).length)[0];
+    if (hit && !(overrides.enemyLevel && overrides.enemyLevel !== hit.overrides.enemyLevel)) return hit.words;
     const parts = [];
     if (overrides.enemyIsBoss) parts.push(`against ${BOSS_LABELS[overrides.enemyIsBoss] || overrides.enemyIsBoss}`);
     if (overrides.enemyLevel) parts.push(`at enemy level ${overrides.enemyLevel}`);
@@ -121,17 +152,12 @@
         <div class="gd-controls">
           <button type="button" class="btn btn-secondary btn-sm" data-gd-run>Go deeper (~45 s)</button>
           <label class="gd-scenario">Scenario
-            <select data-gd-boss aria-label="${esc(card.title)} scenario">
-              <option value="">Build's saved config</option>
-              <option value="None">No boss</option>
-              <option value="Boss">Standard boss</option>
-              <option value="Pinnacle">Pinnacle boss</option>
-              <option value="Uber">Uber Pinnacle boss</option>
-            </select>
+            <select data-gd-boss aria-label="${esc(card.title)} scenario">${presetOptions(false)}</select>
           </label>
           <label class="gd-scenario">Enemy level
             <input type="number" min="1" max="100" step="1" inputmode="numeric" data-gd-level placeholder="saved" aria-label="${esc(card.title)} enemy level" />
           </label>
+          <p class="gd-preset-copy gd-scenario" data-gd-preset-copy>${esc(PRESETS[0].copy)}</p>
         </div>
         <div class="gd-status" data-gd-status role="status" aria-live="polite"></div>
         <div class="gd-result" data-gd-result hidden>
@@ -155,6 +181,7 @@
       anchor.insertAdjacentHTML('afterend', areaHtml(key));
       root = panel.querySelector(`[data-go-deeper="${key}"]`);
       root.querySelector('[data-gd-run]').addEventListener('click', () => run(key));
+      wirePresetCopy(root);
       applyLevel();
     }
     return root;
@@ -194,6 +221,7 @@
     root.querySelector('[data-gd-banner]').hidden = true;
     root.querySelector('[data-gd-run]').disabled = false;
     root.querySelector('[data-gd-boss]').value = '';
+    root.querySelector('[data-gd-preset-copy]').textContent = PRESETS[0].copy;
     root.querySelector('[data-gd-level]').value = '';
   }
 
@@ -399,14 +427,9 @@
         <div class="gd-controls">
           <button type="button" class="btn btn-secondary btn-sm" data-gd-run>Go deeper: check this ranking in Lua (~45 s)</button>
           <label class="gd-scenario">Scenario
-            <select data-gd-boss aria-label="Ranking check scenario">
-              <option value="">Build's saved config</option>
-              <option value="None">No boss</option>
-              <option value="Boss">Standard boss</option>
-              <option value="Pinnacle">Pinnacle boss</option>
-              <option value="Uber">Uber Pinnacle boss</option>
-            </select>
+            <select data-gd-boss aria-label="Ranking check scenario">${presetOptions(true)}</select>
           </label>
+          <p class="gd-preset-copy gd-scenario" data-gd-preset-copy>${esc(PRESETS[0].copy)}</p>
         </div>
         <div class="gd-status" data-gd-status role="status" aria-live="polite"></div>
         <div class="gd-result" data-gd-result hidden>
@@ -428,6 +451,7 @@
       out.insertAdjacentHTML('afterend', rankAreaHtml());
       root = document.querySelector('[data-go-deeper="rank"]');
       root.querySelector('[data-gd-run]').addEventListener('click', runRankCheck);
+      wirePresetCopy(root);
       applyLevel();
     }
     if (data !== rankData) {
@@ -452,7 +476,7 @@
     const myBuild = build;
     const myData = rankData;
     const picks = rankPicks.slice();
-    const boss = isAdvanced() ? root.querySelector('[data-gd-boss]').value : '';
+    const boss = isAdvanced() ? presetById(root.querySelector('[data-gd-boss]').value).overrides.enemyIsBoss || '' : '';
     const btn = root.querySelector('[data-gd-run]');
     const status = root.querySelector('[data-gd-status]');
     const controller = new AbortController();
@@ -647,5 +671,5 @@
     onBuildLoaded, run, offerRankCheck, runRankCheck, runConfigPlan,
     explainRanking, summarisePlan, _deltaLine: deltaLine, _mainSkillDps: mainSkillDps,
   };
-  if (typeof module !== 'undefined' && module.exports) module.exports = { explainRanking, summarisePlan };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { explainRanking, summarisePlan, PRESETS };
 })(typeof window !== 'undefined' ? window : globalThis);

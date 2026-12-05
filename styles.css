@@ -2857,6 +2857,7 @@ code {
 .gd-banner { font-size: 0.8rem; color: var(--signal-warn); border: 1px solid var(--signal-warn); border-radius: 4px; padding: 0.35rem 0.55rem; }
 
 /* Level toggle + layered cards (Batch 4) */
+.gd-preset-copy { flex-basis: 100%; margin: 0; }
 .gd-scenario[hidden] { display: none; }
 .level-switch { margin-left: auto; }
 .card-layers { display: grid; gap: 0.4rem; margin: 0.5rem 0 0.75rem; }
