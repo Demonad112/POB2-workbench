@@ -25,9 +25,8 @@ jobs:
       - name: Worker unit tests
         working-directory: worker
         run: python3 -m unittest -v test_server_unit
-      - name: Integration tests skip cleanly without fixtures
-        working-directory: worker
-        run: python3 -m unittest -v test_autoconfig
+      - name: JS unit tests
+        run: node --test tests/unit/*.test.cjs
       - name: JS syntax check
         run: |
           for f in js/*.js; do
@@ -65,6 +64,10 @@ jobs:
         run: python3 worker/smoke_test.py http://127.0.0.1:8080 --timeout 120
       - name: Lua state-restore (fault injection) and group-index tests
         run: docker run --rm -e POB2_FAULT_INJECTION=1 -e CALC_TIMEOUT=300 -v "$PWD":/repo:ro -w /repo/worker pob2-live-worker python3 -m unittest -v test_lua_restore test_group_index
+      - name: AutoConfig integration tests (in-repo fixture, PoB2 tree in the image)
+        run: docker run --rm -e CALC_TIMEOUT=300 -v "$PWD":/repo:ro -w /repo/worker pob2-live-worker python3 -m unittest -v test_autoconfig
+      - name: Workbench integration checks (5b1fd93 baselines, soft checks)
+        run: python3 worker/test_workbench.py --endpoint http://127.0.0.1:8080
       - name: Container logs
         if: always()
         run: docker logs worker || true

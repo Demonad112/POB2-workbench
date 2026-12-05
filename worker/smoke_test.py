@@ -83,7 +83,7 @@ def main():
 
     health = wait_for_health(base, args.timeout)
     check(health.get("pob2_src_present") is True, f"PoB2 source missing: {health}")
-    print(f"/health ok (pob2 {health.get('pob2_commit_short')}, workbench {health.get('workbench_pob2_commit', '')[:7]})")
+    print(f"/health ok (pob2 {health.get('pob2_commit_short')})")
 
     for name in ("SAMPLE_XML", "SAMPLE_XML_UPGRADED"):
         check_sample(base, name, sample_xml(name))
