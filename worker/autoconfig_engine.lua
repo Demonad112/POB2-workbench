@@ -127,6 +127,18 @@ local function atLeastOnce(p, n)
   return 1 - (1 - p) ^ n
 end
 
+-- CPU ms laps (os.clock) into `timings`; laps accumulate, so a name hit twice sums. No-op when timings is nil.
+local function newLapper(timings)
+  local t = os.clock()
+  return function(name)
+    local now = os.clock()
+    if timings then
+      timings[name] = (timings[name] or 0) + math.floor((now - t) * 1000 + 0.5)
+    end
+    t = now
+  end
+end
+
 local function recalcFrame()
   build.configTab:BuildModList()
   build.modFlag = true
@@ -171,6 +183,27 @@ local function fastMainCalc(wantFullDps)
     return build.calcsTab.mainOutput or {}
   end
   return res
+end
+
+-- MAIN-pass env for the clean probe. Extraction reads only the MAIN env (mainSkill, itemList, activeSkillList,
+-- modDB, the *Used tables) and non-FullDPS outputs, while recalcFrame() runs ~4 Full DPS rollups (buildOutput
+-- MAIN and CALCS, two getMiscCalculator calls) plus the CALCS pass. This runs calcs.buildOutput(build, "MAIN") with
+-- calcFullDPS stubbed out, leaving calcsTab.mainEnv/mainOutput untouched. Returns nil if unavailable or on error.
+local function probeMainEnv()
+  local calcs = build.calcsTab and build.calcsTab.calcs
+  if not (calcs and calcs.buildOutput and calcs.calcFullDPS and wipeGlobalCache) then return nil end
+  build.configTab:BuildModList()
+  wipeGlobalCache()
+  for _, node in pairs(build.spec and build.spec.nodes or {}) do
+    node.finalModList = node.modList -- as CalcsTab:BuildOutput does before the MAIN pass
+  end
+  local realFullDPS = calcs.calcFullDPS
+  calcs.calcFullDPS = function() return { skills = {}, combinedDPS = 0, TotalDotDPS = 0 } end
+  local ok, env = pcall(calcs.buildOutput, build, "MAIN")
+  calcs.calcFullDPS = realFullDPS
+  wipeGlobalCache() -- don't leave probe-config entries for the next calc
+  if not ok or type(env) ~= "table" or not env.player then return nil end
+  return env
 end
 
 local function extractDefences(out)
@@ -427,7 +460,12 @@ end
 
 -- Probe the build in a clean quest-only state (without mutating ConfigSet 1 permanently)
 -- so we never treat imported Config toggles as proof of intrinsic build capabilities.
-local function runCleanBaselineProbe(activeOnly)
+-- skipRestoreRecalc: the caller activates a config set and recalcs right after, so the restore recalc
+-- would be discarded. Build state (configTab.modList, node.finalModList, any fallback probe recalc) then
+-- reflects the probe until that recalc. inspect/plan alone keep the restore recalc.
+-- lap: optional newLapper() function for plan sub-phase timings.
+local function runCleanBaselineProbe(activeOnly, skipRestoreRecalc, lap)
+  lap = lap or function() end
   local ct = build.configTab
   local origId = ct.activeConfigSetId
   local importedSet = activeOnly and ct.configSets[origId] or ct.configSets[1] or ct.configSets[origId]
@@ -447,16 +485,25 @@ local function runCleanBaselineProbe(activeOnly)
   -- The daemon is long-lived: run the probe under pcall so the original ConfigSet is
   -- always reactivated and the probe set deleted, even if a calc or extraction throws.
   local ok, evidence, catalogue = pcall(function()
+    lap("probe_setup")
     ct:SetActiveConfigSet(probeId, false, true)
-    recalcFrame()
+    local env = probeMainEnv()
+    local out
+    if env then
+      out = env.player.output or {}
+    else
+      recalcFrame()
+      env = build.calcsTab.mainEnv
+      out = build.calcsTab.mainOutput or {}
+    end
+    lap("probe_recalc")
     faultPoint("autoconfig_probe")
 
-    local env = build.calcsTab.mainEnv
-    local out = build.calcsTab.mainOutput or {}
     local cat = M.buildCatalogue(importedSet)
+    lap("catalogue")
 
     -- Extract active-scope evidence while clean probe is active
-    return M._extractActiveScopeFromEnv(env, out, importedSet, cat), cat
+    return M._extractActiveScopeFromEnv(env, out, importedSet, cat, lap), cat
   end)
 
   -- Remove temporary probe set and restore original active ConfigSet
@@ -470,7 +517,11 @@ local function runCleanBaselineProbe(activeOnly)
   else
     ct.configSets[probeId] = nil
   end
-  recalcFrame()
+  -- On error always recalc: the caller won't, and mainOutput must not keep probe results.
+  if not ok or not skipRestoreRecalc then
+    recalcFrame()
+  end
+  lap("restore_recalc")
   if not ok then error(evidence, 0) end
 
   return evidence, catalogue
@@ -609,7 +660,7 @@ local function auditFullDpsGroups(socketGroups, mainSocketGroup)
   }
 end
 
-function M._extractActiveScopeFromEnv(env, out, importedSet, catalogue)
+function M._extractActiveScopeFromEnv(env, out, importedSet, catalogue, lap)
   local player = env and env.player or {}
   local mainSkill = player.mainSkill
   local mainSkillName = "Main Skill"
@@ -794,6 +845,10 @@ function M._extractActiveScopeFromEnv(env, out, importedSet, catalogue)
   end
   table.sort(importedAudit, function(a, b) return a.var < b.var end)
 
+  if lap then lap("extract_scope") end
+  local fullDpsAudit = auditFullDpsGroups(build.skillsTab and build.skillsTab.socketGroupList, build.mainSocketGroup)
+  if lap then lap("full_dps_audit") end
+
   return {
     character = {
       class = build.spec and build.spec.curClassName or "Unknown",
@@ -807,7 +862,7 @@ function M._extractActiveScopeFromEnv(env, out, importedSet, catalogue)
     imported_config_audit = importedAudit,
     imported_raw_input = copyShallow(importedInput),
     imported_raw_placeholder = copyShallow(importedPlaceholder),
-    full_dps_audit = auditFullDpsGroups(build.skillsTab and build.skillsTab.socketGroupList, build.mainSocketGroup),
+    full_dps_audit = fullDpsAudit,
     active_skills = activeSkills,
     active_skill_names = activeSkillNames,
     allocated_passives_count = #allocatedPassives,
@@ -1838,8 +1893,13 @@ function M.plan(opts)
   local locks = opts.locks or {}
   local overrides = opts.overrides or {}
 
-  local ev, catalogue = runCleanBaselineProbe(opts.active_only)
+  -- opts.timings: optional table that receives CPU ms per plan sub-phase.
+  -- opts.skip_restore_recalc: caller recalcs right after (apply/compare/export); see runCleanBaselineProbe.
+  local lap = newLapper(opts.timings)
+
+  local ev, catalogue = runCleanBaselineProbe(opts.active_only, opts.skip_restore_recalc, lap)
   local findings = classifyMechanics(ev)
+  lap("mechanics")
 
   local profiles = {}
   for _, pdef in ipairs(PROFILE_DEFS) do
@@ -1847,6 +1907,7 @@ function M.plan(opts)
     local pOverrides = overrides[pdef.id] or overrides["*"] or {}
     profiles[#profiles + 1] = planProfile(pdef, ev, catalogue, findings, pLocks, pOverrides)
   end
+  lap("profiles")
 
   return {
     character = ev.character,
@@ -1868,8 +1929,16 @@ function M.apply(opts)
     timings[name] = math.floor((now - tPhase) * 1000 + 0.5)
     tPhase = now
   end
-  local planRes = M.plan(opts)
+  local planPhases = {}
+  local planRes = M.plan({
+    locks = opts.locks,
+    overrides = opts.overrides,
+    active_only = opts.active_only,
+    skip_restore_recalc = true, -- the selected profile's recalc below replaces it
+    timings = planPhases,
+  })
   lap("plan")
+  timings.plan_phases = planPhases
   local ct = build.configTab
 
   -- Ensure ConfigSet 1 (imported) is never modified
@@ -1937,7 +2006,8 @@ end
 function M.compare(opts)
   opts = opts or {}
   local focusProfile = opts.profile or "sustained_boss"
-  local planRes = M.plan(opts)
+  -- The Imported snapshot recalc below replaces the probe's restore recalc.
+  local planRes = M.plan({ locks = opts.locks, overrides = opts.overrides, active_only = opts.active_only, skip_restore_recalc = true })
   local ct = build.configTab
 
   -- Snapshot Imported (ConfigSet 1)
@@ -2029,7 +2099,12 @@ function M.compare(opts)
         }
       end
     end
-    table.sort(perSettingDeltas, function(a, b) return math.abs(a.dps_delta_pct) > math.abs(b.dps_delta_pct) end)
+    -- Ties (often 0) break on var: the list is built from pairs(), whose order is not stable across runs.
+    table.sort(perSettingDeltas, function(a, b)
+      local da, db = math.abs(a.dps_delta_pct), math.abs(b.dps_delta_pct)
+      if da ~= db then return da > db end
+      return a.var < b.var
+    end)
   end
 
   -- Restore Imported active set
@@ -2048,7 +2123,8 @@ end
 function M.exportBuild(opts)
   opts = opts or {}
   local activeProfile = opts.active_profile or "sustained_boss"
-  local planRes = M.plan(opts)
+  -- The selected profile's recalc below replaces the probe's restore recalc.
+  local planRes = M.plan({ locks = opts.locks, overrides = opts.overrides, active_only = opts.active_only, skip_restore_recalc = true })
   local ct = build.configTab
 
   local selectedSetId = 1
