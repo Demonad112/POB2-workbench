@@ -1,8 +1,9 @@
-# Handoff: Batch 8 (after Batches 5–6)
+# Handoff: next (after Batch 8)
 
-Paste this into a new chat to continue `docs/plans/outline.md` §9 with Batch 8 (presets). The run rules are unchanged: one branch, minimal tests, CI green before squash-merge, and a build-log row per merge. **Batch 7 (hosting move) is owned by the hosting-validation session** (`claude/hosting-validation`, `docs/plans/hosting-*.md`, `docs/adr/0002*`). Don't touch those.
+Paste this into a new chat to continue `docs/plans/outline.md` §9 after Batch 8 (presets, PR #28, `c98f302`). The run rules are unchanged: one branch, minimal tests, CI green before squash-merge, and a build-log row per merge. **Batch 7 (hosting move) is owned by the hosting-validation session** (`claude/hosting-validation`, `docs/plans/hosting-*.md`, `docs/adr/0002*`). Don't touch those.
 
-## State on `main` (after PR #26, `ce400da`)
+## State on `main` (after PR #28, `c98f302`)
+- **Scenario presets (Batch 8):** `PRESETS` in `js/go-deeper.js` (exported for node), specified in `docs/plans/scenario-presets.md`. Eight presets (saved, normal monster, standard/Pinnacle/Uber boss, Pinnacle lvl 85, unresisted, heavily resistant) feed the Advanced select on the EHP and DPS cards; the ranking check lists only presets whose map is `{enemyIsBoss}` (`rank: true`) because `workbench_request.overlay` is unchanged. The free level input still overrides a preset's `enemyLevel`. Beginner copy sits under the select (`[data-gd-preset-copy]`). Option values of the first four equal their `enemyIsBoss` value. Fixtures were not re-recorded.
 - One PoB2 pin, `5b1fd93`, one daemon. `/health` and `/api/calc` report `pob2_commit`.
 - **Scenario path (Batch 2):** `worker/autoconfig_engine.lua` section 0. `M.validateOverrides` checks a flat map against `Modules.ConfigOptions` (unknown key or bad value → `INVALID_CONFIG:` → HTTP 400; list values normalised; `false` on a non-check key = unset). `/api/calc` takes `overrides` (≤64 scalar keys) and echoes `overrides_applied`.
 - **Go deeper (Batches 3, 6):** `js/go-deeper.js` (`PoB2GoDeeper`).
@@ -30,14 +31,12 @@ Paste this into a new chat to continue `docs/plans/outline.md` §9 with Batch 8 
 
 ## Remaining batches
 7. **Hosting move:** owned by the hosting-validation session. Not in this chat.
-8. **Presets.**
-   - First run the presets brainstorm (grill state §7 prompt) to produce `docs/plans/scenario-presets.md`: preset list, config keys/values, beginner copy, expected EHP/DPS effect, fixtures (incl. a fire build for resist overrides), open questions.
-   - Then implement it: the presets replace or extend the Advanced scenario `<select>` in `js/go-deeper.js` (EHP/DPS areas and the ranking check), with beginner copy. Values must pass `M.validateOverrides` (`/api/calc`) and, for the ranking check, `workbench_request.overlay` (widen it only if a preset needs more than `enemyIsBoss`).
-   - D21 holds: PoB-native first; Arbiter and T10/T16 only as sourced custom bundles if the brainstorm specifies them.
-   - Done when: `scenario-presets.md` is implemented with beginner copy.
+No other batch in `outline.md` §9 is open.
 
 ## Open items carried forward
-- Outline §9 Batch 6 also asked for tests of the WASM ops `stat_weights`, `passive_top_nodes`, `test_item` and `suggest_upgrade`. They were left out of the Batch 5–6 run (that brief's done-when dropped them). `support_ranker` is covered by e2e.
-- Layers and insights cover only the 4 diagnostics cards. Other panels have none yet.
-- The ranking check covers the main skill group only and compares order, not % (Lua replaces a support; WASM adds one).
-- CI's docker job hit one intermittent LuaJIT segfault (exit -11) in `test_workbench` verify on PR #26; a re-run passed, and 4 local runs passed 44/44. Not reproduced. Watch for it.
+- Tests for the WASM ops `stat_weights`, `passive_top_nodes`, `test_item` and `suggest_upgrade` are still missing (skipped in Batches 5–6 and 8). `support_ranker` is covered by e2e.
+- The ranking check covers the main skill group only and the five rank presets only. Resist and level presets need `workbench_request.overlay` (and the Lua overlay path in `workbench.lua`) widened; add a worker unit test if you do.
+- Arbiter and T10/T16 bundles are unshipped: they need a cited source for every number (`scenario-presets.md`, open question 1).
+- No committed fire-build fixture. Recipe in `scenario-presets.md` (Fireball swapped into the corpus monk); add one only if a test needs it.
+- Layers and insights cover only the 4 diagnostics cards.
+- CI's docker job hit one intermittent LuaJIT segfault (exit -11) in `test_workbench` verify on PR #26; a re-run passed. It did not recur on PR #28. Watch for it.
