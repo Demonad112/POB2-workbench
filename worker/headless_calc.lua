@@ -175,6 +175,22 @@ local function collectDefences(out)
   }
 end
 
+-- D (encounter-widening-decisions.md): average poise buildup per hit, as % of the enemy's poise threshold, for the
+-- four poise ailments. PoB writes these to the global output (CalcOffence.lua:5568-5586 at 5b1fd93; "average for now",
+-- :5572), 0 when the main skill doesn't hit or can't inflict it. Non-finite or missing values are omitted (key absent,
+-- not null); a negative total (net "less buildup" beyond -100%) is reported as 0, i.e. no buildup.
+local STUN_AILMENT_KEYS = { "HeavyStun", "Freeze", "Electrocute", "Pin" }
+local function collectStunAilment(out)
+  local res = setmetatable({}, { __jsontype = "object" }) -- dkjson: encode {} as an object, not []
+  for _, k in ipairs(STUN_AILMENT_KEYS) do
+    local n = tonumber(out[k .. "BuildupAvg"])
+    if n and n == n and n ~= math.huge and n ~= -math.huge then
+      res[k] = math.floor(math.max(0, n) * 10000 + 0.5) / 10000
+    end
+  end
+  return res
+end
+
 local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff, includeGroups, overrides)
   loadXml(xmlPath)
   -- Scenario (Go deeper): validated flat config overrides, applied to the active ConfigSet before evaluating.
@@ -264,6 +280,8 @@ local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff, includeGroup
   end
 
   local defences = collectDefences(out)
+  -- `out` is the scenario-applied mainOutput captured above, the same table the defences come from.
+  local stunAilment = collectStunAilment(out)
   local flasksOffDefences = nil
   if includeFlasksOff then
     local toggled = {}
@@ -290,6 +308,7 @@ local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff, includeGroup
     defences_live = defences,
     flasks_off_defences = flasksOffDefences,
     what_if_results = whatIfResults,
+    stun_ailment = stunAilment,
     overrides_applied = next(appliedOverrides) and appliedOverrides or nil,
   })
 end

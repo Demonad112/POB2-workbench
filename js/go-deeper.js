@@ -208,6 +208,24 @@
     return `Why: the quick estimate and the Lua engine disagree on this build, so trust the Lua number.${moverText || ' No single defence stat explains it.'}`;
   }
 
+  // D (encounter-widening-decisions.md): hits to Heavy Stun from the In-depth calc's stun_ailment block, the main skill's
+  // average Heavy Stun buildup per hit as % of the enemy's poise (CalcOffence.lua:5568-5586 at 5b1fd93). PoB averages
+  // hits (:5572) and buildup decay is unverified, so the copy says "about". DPS card only, for the Heavy Stunned burst
+  // window and the boss tiers (scenario presets are Advanced-only, so this never shows below Advanced). No block (a
+  // worker without D) says nothing; a block with HeavyStun 0 or omitted (non-finite in Lua) says the hits don't build it.
+  const STUN_BOSS_TIERS = ['Boss', 'Pinnacle', 'Uber'];
+  function stunLine(card, deepCalc, overrides) {
+    const o = overrides || {};
+    if (!card || card.noun !== 'DPS') return '';
+    if (o.conditionEnemyHeavyStunned !== true && !STUN_BOSS_TIERS.includes(o.enemyIsBoss)) return '';
+    const block = deepCalc && deepCalc.stun_ailment;
+    if (!block || typeof block !== 'object' || Array.isArray(block)) return '';
+    const v = num(block.HeavyStun);
+    if (!(v > 0)) return "Your hits don't build Heavy Stun on this enemy.";
+    const n = Math.ceil(100 / v);
+    return `About ${n.toLocaleString('en-US')} ${n === 1 ? 'hit' : 'hits'} to Heavy Stun this enemy.`;
+  }
+
   function capital(s) {
     return s ? s[0].toUpperCase() + s.slice(1) : s;
   }
@@ -237,6 +255,7 @@
           <div class="gd-bar" aria-hidden="true"><span data-gd-bar></span></div>
           <p class="gd-line" data-gd-line></p>
           <p class="gd-why" data-gd-why></p>
+          <p class="gd-why" data-gd-stun></p>
         </div>
       </div>`;
   }
@@ -459,6 +478,7 @@
       root.querySelector('[data-gd-deep-label]').textContent = `Lua · ${rev}`;
       root.querySelector('[data-gd-line]').textContent = deltaLine(card, q, deep, overrides);
       root.querySelector('[data-gd-why]').textContent = whyChanged(card, quickCalc, deepCalc, overrides);
+      root.querySelector('[data-gd-stun]').textContent = stunLine(card, deepCalc, overrides);
       const p = pct(q, deep);
       const bar = root.querySelector('[data-gd-bar]');
       bar.style.width = `${Math.min(100, Math.abs(p || 0))}%`;
@@ -814,7 +834,7 @@
   }
   global.PoB2GoDeeper = {
     onBuildLoaded, run, offerRankCheck, runRankCheck, runConfigPlan,
-    explainRanking, summarisePlan, waitEstimate, _deltaLine: deltaLine, _mainSkillDps: mainSkillDps, whyChanged,
+    explainRanking, summarisePlan, waitEstimate, _deltaLine: deltaLine, _mainSkillDps: mainSkillDps, whyChanged, stunLine,
   };
-  if (typeof module !== 'undefined' && module.exports) module.exports = { explainRanking, summarisePlan, PRESETS, waitEstimate, enginePhase, whyChanged, CARDS, scenarioWords, settingsWords, deltaLine };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { explainRanking, summarisePlan, PRESETS, waitEstimate, enginePhase, whyChanged, CARDS, scenarioWords, settingsWords, deltaLine, stunLine };
 })(typeof window !== 'undefined' ? window : globalThis);
