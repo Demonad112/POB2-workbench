@@ -2888,3 +2888,14 @@ code {
 .ba-delta.is-good { color: var(--signal-safe); border: 1px solid var(--signal-safe); }
 .ba-delta.is-bad { color: var(--signal-ember); border: 1px solid var(--signal-ember); }
 .pob-bridge { color: var(--ink-vellum); border-left: 2px solid var(--accent-gold); padding-left: 0.4rem; }
+
+/* Batch 6: ranking check and AutoConfig plan Go deeper */
+.gd-rank-table { margin-top: 0.4rem; font-size: 0.82rem; }
+.gd-move.is-same { color: var(--ink-muted); }
+.gd-move.is-up { color: var(--signal-safe); }
+.gd-move.is-down { color: var(--signal-warn); }
+.gd-move.is-untested { color: var(--ink-subtle); }
+.gd-notes { margin: 0.4rem 0 0; padding-left: 1.1rem; font-size: 0.8rem; color: var(--ink-muted); }
+[data-go-deeper="config"] .insight-bars { margin-top: 0.4rem; font-size: 0.8rem; }
+[data-go-deeper="config"] .insight-bars li { grid-template-columns: 8rem 1fr minmax(6rem, auto); }
+[data-go-deeper="config"] .ib-val { max-width: 22rem; }

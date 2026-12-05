@@ -432,3 +432,69 @@ test('Every layered card leads with a computed insight and a visual at Beginner 
     await ctx.close();
   }
 });
+
+test('Ranking check explains Lua vs WASM top picks, and the AutoConfig plan runs as Go deeper (Batch 6)', { timeout: CALC_TIMEOUT_MS * 3 }, async () => {
+  // WASM ranks supports for real. The Lua worker is replaced by its recorded answers for the sample build
+  // (tests/fixtures/go-deeper/ranking-check.json: native LuaJIT on 5b1fd93, unused fields trimmed).
+  const fs = require('node:fs');
+  const fx = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'tests', 'fixtures', 'go-deeper', 'ranking-check.json'), 'utf8'));
+  const sent = [];
+  const app = await browser.newPage();
+  app.setDefaultTimeout(CALC_TIMEOUT_MS);
+  app.on('pageerror', (err) => console.error('pageerror (app):', err));
+  await app.route('https://pob2-workbench-worker.onrender.com/**', async (route) => {
+    const req = route.request();
+    const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, Authorization' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const url = new URL(req.url());
+    const body = req.method() === 'POST' ? JSON.parse(req.postData()) : {};
+    const key = url.pathname === '/api/workbench' ? body.operation : url.pathname;
+    sent.push({ key, body });
+    const answer = fx.responses[key];
+    if (!answer) return route.fulfill({ status: 200, headers, contentType: 'application/json', body: '{"status":"ok"}' });
+    return route.fulfill({ status: 200, headers, contentType: 'application/json', body: JSON.stringify(answer) });
+  });
+  try {
+    await app.goto(`${baseUrl}/index.html`);
+    await app.evaluate(() => {
+      document.getElementById('codeInput').value = window.PoB2SampleBuild.xml;
+      document.getElementById('btnDecode').click();
+    });
+    await app.locator('[data-advisor-tool="supports"]').first().click();
+    const rank = app.locator('[data-go-deeper="rank"]');
+    await rank.locator('[data-gd-run]').waitFor({ state: 'visible' });
+    await rank.locator('[data-gd-run]').click();
+    await rank.locator('[data-gd-line]').filter({ hasText: /\S/ }).waitFor();
+    const shown = await rank.evaluate((el) => ({
+      verdict: el.dataset.verdict,
+      line: el.querySelector('[data-gd-line]').textContent,
+      rows: [...el.querySelectorAll('[data-gd-rank-rows] tr')].map((tr) => tr.dataset.move),
+      notes: el.querySelector('[data-gd-notes]').textContent,
+      labels: [el.querySelector('[data-gd-quick-label]').textContent, el.querySelector('[data-gd-deep-label]').textContent],
+      status: el.querySelector('[data-gd-status]').textContent.trim(),
+    }));
+    assert.deepEqual(sent.filter((s) => s.key !== '/health').map((s) => s.key), ['review', 'support_options', 'compare']);
+    assert.deepEqual(sent.find((s) => s.key === 'compare').body.candidates, fx.compare_candidates, 'WASM picks map to the recorded Lua candidates');
+    assert.equal(shown.verdict, fx.expect.verdict, JSON.stringify(shown));
+    assert.equal(shown.line, fx.expect.line);
+    assert.ok(shown.rows.length >= 2 && shown.rows.every((m) => ['same', 'up', 'down', 'untested'].includes(m)), JSON.stringify(shown.rows));
+    assert.match(shown.notes, /Compare the order, not the % values/);
+    assert.deepEqual(shown.labels, ['WASM · 5b1fd93', 'Lua · 5b1fd93']);
+    assert.equal(shown.status, '');
+
+    await app.evaluate(() => document.querySelector('.tab-btn[data-tab="workbench"]').click());
+    const cfg = app.locator('[data-go-deeper="config"]');
+    await cfg.locator('[data-gd-run]').click();
+    await cfg.locator('[data-gd-line]').filter({ hasText: /\S/ }).waitFor();
+    const plan = await cfg.evaluate((el) => ({
+      line: el.querySelector('[data-gd-line]').textContent,
+      rows: el.querySelectorAll('[data-gd-plan-rows] li').length,
+      label: el.querySelector('[data-gd-deep-label]').textContent,
+    }));
+    assert.match(plan.line, /^Lua checked \d+ combat settings for 5 situations\./, JSON.stringify(plan));
+    assert.equal(plan.rows, 5);
+    assert.equal(plan.label, 'Lua · 5b1fd93');
+  } finally {
+    await app.close();
+  }
+});

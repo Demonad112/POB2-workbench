@@ -457,6 +457,8 @@ Adds 15 to 30 Lightning Damage to Attacks
       </div>
       ${excludedHtml}
     `;
+    // Batch 6 (D13): offer the Lua ranking check on the picks shown above.
+    if (global.PoB2GoDeeper && global.PoB2GoDeeper.offerRankCheck) global.PoB2GoDeeper.offerRankCheck(data, top8);
   }
 
   function renderItemTestResult(data, suggestionMeta = null) {
