@@ -2,17 +2,39 @@
 """Run the native Workbench integration checks with Disco's public fixture corpus.
 
 Every check is soft: a failure is recorded with its actual value and the run continues, so one drift cannot hide the
-checks after it. The run fails at the end with the full list. Baselines are PoB2 5b1fd93 (ADR-0001)."""
+checks after it. The run fails at the end with the full list. The PoB2 pin is 5b1fd93 (ADR-0001).
+
+The checks are invariants that hold for any build, run over every corpus fixture (attack, spell-fireball, dot-contagion,
+minion-zombie, monk-configured). Expected values come from the fixture's own XML, from one response compared with
+another, or from PoB's own numbers (poise_reference.py); none come from a reference build's recorded output.
+
+Lua equals WASM is not checked here (this file only reaches the native worker). The `parity` op below pins the Lua half to
+the review baseline, and tests/e2e/wasm-worker.test.cjs plus js/parity-compare.js compare WASM with Lua."""
 
 import argparse
 import base64
 import json
 import math
+import traceback
 from pathlib import Path
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 import zlib
+
+from poise_reference import MONSTER_POISE_THRESHOLD, TIER_POISE_MORE, UBER_DAMAGE_TAKEN_MORE, poise_threshold
+
+CORPUS = ("attack", "spell-fireball", "dot-contagion", "minion-zombie", "monk-configured")
+STUN_KEYS = ("HeavyStun", "Freeze", "Electrocute", "Pin")
+TIERS = ("None", "Boss", "Pinnacle", "Uber")
+# Fixes everything a boss tier changes besides its threshold, so buildup x threshold can be compared across tiers. The
+# tiers otherwise move enemy level, resists, penetration, armour and evasion (ConfigOptions.lua:2015-2130).
+PIN_LEVEL = 80
+PIN_ENEMY = {
+    "enemyLevel": PIN_LEVEL, "enemyFireResist": 10, "enemyColdResist": 10, "enemyLightningResist": 10,
+    "enemyChaosResist": 10, "enemyArmour": 1000, "enemyEvasion": 1000, "enemyPhysicalOverwhelm": 0,
+    "enemyFirePen": 0, "enemyColdPen": 0, "enemyLightningPen": 0,
+}
 
 
 def fixture(corpus, name):
@@ -29,12 +51,13 @@ class Soft:
     def __init__(self):
         self.failures = []
         self.passed = 0
+        self.exercised = {}
 
     def __call__(self, ok, label, actual=None):
         if ok:
             self.passed += 1
         else:
-            self.failures.append(f"{label} (actual: {actual!r})")
+            self.failures.append(f"{label} (actual: {repr(actual)[:300]})")
         return ok
 
     def close(self, *values, rel=None, abs=0.0, label=""):
@@ -47,194 +70,307 @@ class Soft:
         try:
             return fn()
         except Exception as exc:  # noqa: BLE001 - every failure is reported at the end
-            self.failures.append(f"{label}: {type(exc).__name__}: {exc}")
+            where = traceback.extract_tb(exc.__traceback__)[-1]
+            self.failures.append(f"{label}: {type(exc).__name__}: {str(exc)[:300]} (line {where.lineno})")
             return None
+
+    def applied(self, invariant, name):
+        """Records that a conditional invariant had something to check on this build."""
+        self.exercised.setdefault(invariant, []).append(name)
+
+
+def finite(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def active_skills(root):
+    """The decoder's <Skill> list (active SkillSet only): its 1-based position is the group's xml_index."""
+    skills = root.find("Skills")
+    sets = skills.findall("SkillSet")
+    active = [s for s in sets if s.get("id") == skills.get("activeSkillSet")] or sets[:1] or [skills]
+    return active[0].findall("Skill")
+
+
+def active_config_inputs(root):
+    config = root.find("Config")
+    node = config.find(f'ConfigSet[@id="{config.get("activeConfigSet", "1")}"]')
+    if node is None:
+        node = config.find("ConfigSet")
+    return node
+
+
+def input_attrs(node):
+    return {el.get("name"): dict(el.attrib) for el in node.findall("Input")}
+
+
+def gear_candidate(root):
+    """First filled non-flask, non-charm slot of the active item set, with the item's own raw text."""
+    items = root.find("Items")
+    sets = items.findall("ItemSet")
+    active = next((s for s in sets if s.get("id") == items.get("activeItemSet")), sets[0])
+    for slot in active.findall("Slot"):
+        name, item_id = slot.get("name", ""), slot.get("itemId", "0")
+        if item_id == "0" or name.startswith(("Flask", "Charm")):
+            continue
+        item = items.find(f'Item[@id="{item_id}"]')
+        if item is not None and (item.text or "").strip():
+            return name, item_id, item.text.strip()
+    return None
 
 
 def check(corpus, endpoint):
     soft = Soft()
-    monk = fixture(corpus, "monk-configured")
+    base_url = endpoint.rstrip("/")
 
-    def calculate(operation, xml=monk, **fields):
-        payload = json.dumps({"xml": xml, "operation": operation, **fields}).encode()
-        request = urllib.request.Request(
-            endpoint.rstrip("/") + "/api/workbench", data=payload,
-            headers={"Content-Type": "application/json"},
-        )
+    def post(path, payload, timeout=105):
+        request = urllib.request.Request(base_url + path, data=json.dumps(payload).encode(),
+                                         headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(request, timeout=105) as result:
+            with urllib.request.urlopen(request, timeout=timeout) as result:
                 return json.load(result)
         except urllib.error.HTTPError as error:
-            raise AssertionError(f"{operation} returned HTTP {error.code}: {error.read().decode()}") from error
+            raise AssertionError(f"{path} returned HTTP {error.code}: {error.read().decode()[:300]}") from error
 
-    # Baselines: PoB2 5b1fd93, monk-configured (ADR-0001). B_* values were re-captured from a real run and match
-    # lua-validation-report.md §4 (FullDPS/TotalDPS/TotalEHP equal native parity and WASM at this pin).
-    B_FULL_DPS = 1624004.0357656
-    B_TOTAL_DPS = 458380.46469946
-    B_TOTAL_EHP = 18627.321250446
-    # Storm Wave, the main skill: live group 15 on 7d6f530, 14 on 5b1fd93, where the disabled level-1 Hollow Resonance
-    # copy no longer gets its own live group.
-    MAIN_GROUP = 14
-    B_GROUND_ON_MINUS_OFF = 178821.15072677  # 7d6f530: 178558.60
-    B_MANUAL_GROUND_FULL_DPS = 1802825.1864924  # 7d6f530: 1772206.70
+    def workbench(operation, xml, **fields):
+        return post("/api/workbench", {"xml": xml, "operation": operation, **fields})
 
-    review = soft.run("review", lambda: calculate("review"))
-    if review is None:
-        raise AssertionError("review failed; nothing else can run:\n" + "\n".join(soft.failures))
-    base = review["baseline"]["stats"]
-    soft(review["engine"] == "native-luajit", "review engine is native-luajit", review.get("engine"))
-    soft.close(base.get("FullDPS"), B_FULL_DPS, rel=1e-8, label="baseline FullDPS")
-    soft.close(base.get("TotalDPS"), B_TOTAL_DPS, abs=0.01, label="baseline TotalDPS")
-    soft.close(base.get("TotalEHP"), B_TOTAL_EHP, abs=0.01, label="baseline TotalEHP")
+    def calc(xml, overrides=None, **fields):
+        return post("/api/calc", {"xml": xml, "overrides": overrides or {}, **fields})
 
-    def verify_block():
-        reimport = calculate("verify")
-        soft(reimport["pob_commit"] == review["pob_commit"], "verify pob_commit equals review", reimport["pob_commit"])
-        soft(reimport["baseline"]["context"] == review["baseline"]["context"], "verify context equals review",
-             reimport["baseline"]["context"])
-        soft(reimport["baseline"]["stats"]["FullDPS"] == base["FullDPS"], "verify FullDPS equals review",
-             reimport["baseline"]["stats"]["FullDPS"])
-    soft.run("verify", verify_block)
+    with urllib.request.urlopen(base_url + "/health", timeout=15) as result:
+        health = json.load(result)
+    soft(not any(k.startswith("workbench_") and k != "workbench_operations" for k in health),
+         "/health reports no second workbench pin", sorted(health))
 
-    def parity_block():
-        parity = calculate("parity")
-        with urllib.request.urlopen(endpoint.rstrip("/") + "/health", timeout=15) as result:
-            health = json.load(result)
-        soft(parity["pob_commit"] == health["pob2_commit"], "parity pob_commit equals /health", parity["pob_commit"])
-        # Single pin: review, parity and /health all report one revision.
-        soft(review["pob_commit"] == health["pob2_commit"], "review pob_commit equals /health (one pin)",
+    def check_build(name):
+        xml = fixture(corpus, name)
+        root = ET.fromstring(xml)
+        skills = active_skills(root)
+        label = lambda text: f"[{name}] {text}"  # noqa: E731
+
+        review = workbench("review", xml)
+        base = review["baseline"]["stats"]
+        main_group = review["baseline"]["main_group"]
+        soft(review["engine"] == "native-luajit", label("review engine is native-luajit"), review.get("engine"))
+        soft(review["pob_commit"] == health["pob2_commit"], label("review pob_commit equals /health (one pin)"),
              review["pob_commit"])
-        soft(not any(k.startswith("workbench_") and k != "workbench_operations" for k in health),
-             "/health reports no second workbench pin", sorted(health))
-        soft(bool(parity["baseline"]["context"]["groups"]), "parity baseline has groups", parity["baseline"]["context"])
-        soft(parity["baseline"]["stats"]["TotalEHP"] > 0, "parity TotalEHP > 0", parity["baseline"]["stats"]["TotalEHP"])
-        # The workbench parity op is the Lua side of WASM parity; at one pin it equals the review baseline numbers.
-        for key, expected in (("FullDPS", B_FULL_DPS), ("TotalDPS", B_TOTAL_DPS), ("TotalEHP", B_TOTAL_EHP)):
-            soft.close(parity["baseline"]["stats"].get(key), expected, rel=1e-4, abs=0.1, label=f"parity {key}")
-    soft.run("parity", parity_block)
+        soft(all(finite(base.get(k)) and base[k] >= 0 for k in ("FullDPS", "TotalDPS", "TotalEHP")),
+             label("baseline FullDPS/TotalDPS/TotalEHP finite and >= 0"), {k: base.get(k) for k in ("FullDPS", "TotalDPS", "TotalEHP")})
+        soft(base["TotalEHP"] > 0, label("baseline TotalEHP > 0"), base["TotalEHP"])
+        declared = root.find("Build")
+        soft((review["baseline"]["context"]["class_name"], review["baseline"]["context"]["ascendancy_name"])
+             == (declared.get("className"), declared.get("ascendClassName")),
+             label("resolved class/ascendancy equal the XML's own"), review["baseline"]["context"]["class_name"])
 
-    def evidence_block():
-        evidence = calculate("evidence")["profiles"]["sustained_boss"]
-        soft(bool(evidence["conditionEnemyOnProfaneGround"]["evidence"]), "evidence for Profane Ground",
-             evidence.get("conditionEnemyOnProfaneGround"))
-    soft.run("evidence", evidence_block)
+        # verify (a re-import) equals review; parity (the Lua half of WASM parity) equals the review baseline.
+        again = workbench("verify", xml)
+        soft(again["pob_commit"] == review["pob_commit"], label("verify pob_commit equals review"), again["pob_commit"])
+        soft(again["baseline"]["context"] == review["baseline"]["context"], label("verify context equals review"), None)
+        soft(again["baseline"]["stats"]["FullDPS"] == base["FullDPS"], label("verify FullDPS equals review"),
+             again["baseline"]["stats"]["FullDPS"])
+        parity = workbench("parity", xml)
+        soft(parity["pob_commit"] == health["pob2_commit"], label("parity pob_commit equals /health"), parity["pob_commit"])
+        soft(parity["baseline"]["main_group"] == main_group, label("parity main_group equals review"),
+             parity["baseline"]["main_group"])
+        for key in ("FullDPS", "TotalDPS", "TotalEHP"):
+            soft.close(parity["baseline"]["stats"].get(key), base[key], rel=1e-4, abs=0.1, label=label(f"parity {key} equals review"))
 
-    def boss_block():
-        boss_decisions = {row["key"]: row for row in review["profiles"]["boss"]["decisions"]}
-        soft(bool(boss_decisions["enemyIsBoss"]["imported_default"]), "enemyIsBoss imported_default",
-             boss_decisions["enemyIsBoss"])
-        ground = boss_decisions["conditionEnemyOnProfaneGround"]
-        soft(ground["borderline"] and ground["value"] is False, "Profane Ground borderline and off", ground)
-        soft.close(ground["on_minus_off"]["FullDPS"], B_GROUND_ON_MINUS_OFF, abs=0.01,
-                   label="Profane Ground on_minus_off FullDPS")
-        manual = calculate("review", manual={"boss": {"conditionEnemyOnProfaneGround": True}})
-        soft.close(manual["profiles"]["boss"]["stats"]["FullDPS"], B_MANUAL_GROUND_FULL_DPS, abs=0.02,
-                   label="manual Profane Ground boss FullDPS")
-    soft.run("boss decisions", boss_block)
+        # Group numbering: xml_index is the decoder's <Skill> number; PoB drops ghost groups, so live numbers can be lower.
+        saved = calc(xml)
+        rows = saved["groups"]
+        # A live group PoB cannot match to an XML <Skill> has no xml_index (the key is absent); the rest must map cleanly.
+        by_group = {}
+        for row in rows:
+            by_group.setdefault(row["group"], set()).add(row.get("xml_index"))
+        pairs = sorted((group, next(iter(idx))) for group, idx in by_group.items() if next(iter(idx)))
+        soft(all(len(idx) == 1 for idx in by_group.values()), label("every live group has exactly one xml_index"), by_group)
+        soft(len({xi for _, xi in pairs}) == len(pairs), label("xml_index mapping is unique (injective)"), pairs)
+        soft([xi for _, xi in pairs] == sorted(xi for _, xi in pairs), label("xml_index increases with the live group"), pairs)
+        soft(all(1 <= xi <= len(skills) for _, xi in pairs) and len(pairs) <= len(skills),
+             label("xml_index within the XML's skills; ghost groups dropped, never added"), (pairs, len(skills)))
+        names = lambda xi: {gem.get("nameSpec") for gem in skills[xi - 1].findall("Gem")}  # noqa: E731
+        # (The first active skill of a group; later ones, like Projectile on Staggering Palm, are granted, not socketed.)
+        firsts = [r for r in rows if r.get("xml_index") and r["active"] == 1]
+        soft(all(r["skill"] in names(r["xml_index"]) for r in firsts),
+             label("each group's first skill is a gem of the XML skill its xml_index names"),
+             [(r["group"], r["xml_index"], r["skill"]) for r in firsts if r["skill"] not in names(r["xml_index"])][:3])
+        soft({(row["group"], row["xml_index"]) for row in review["groups"] if row.get("group") and row.get("xml_index")} == set(pairs),
+             label("review's groups carry the same xml_index mapping as /api/calc"), pairs)
 
-    def scan_block():
-        scan = calculate("scan")["groups"]
-        names = [row["skill"] for row in scan]
-        soft({"Cast on Critical", "Profane Ritual", "Charged Shockwave"} <= set(names), "scan group names", names)
-        soft(names.count("Hollow Resonance") == 1, "one live Hollow Resonance group (disabled copy has none)", names)
-        soft(next((row["group"] for row in scan if row["skill"] == "Storm Wave"), None) == MAIN_GROUP,
-             "Storm Wave is the main live group", names)
-        soft(review["baseline"]["main_group"] == MAIN_GROUP, "review main_group", review["baseline"]["main_group"])
-        scope = calculate("review", scope={"15": False})["baseline"]
-        soft(scope["stats"]["FullDPS"] < base["FullDPS"], "scoping out group 15 lowers FullDPS", scope["stats"]["FullDPS"])
-        soft(scope["main_group"] == review["baseline"]["main_group"], "scope keeps main group", scope["main_group"])
-    soft.run("scan", scan_block)
+        # main_group comes from the build's own mainSocketGroup (XML numbering), mapped through xml_index.
+        xml_main = int(declared.get("mainSocketGroup", "1"))
+        soft({g for g, xi in pairs if xi == xml_main} == {main_group},
+             label("main_group equals the group the XML's own mainSocketGroup maps to"), (xml_main, main_group, pairs))
 
-    profiles = {name: value["overlay"] for name, value in review["profiles"].items()}
-    state = {}
+        # Scope: scoping a group out of Full DPS never raises it, and keeps the main group.
+        listed = review["groups"]
+        included = [row for row in listed if row.get("included") and row.get("xml_index")]
+        for row in included[:3]:
+            scoped = workbench("review", xml, scope={str(row["xml_index"]): False})["baseline"]
+            soft(scoped["stats"]["FullDPS"] <= base["FullDPS"] * (1 + 1e-9) + 0.01,
+                 label(f"scoping out group {row['xml_index']} does not raise FullDPS"), scoped["stats"]["FullDPS"])
+            soft(scoped["main_group"] == main_group, label("scope keeps the main group"), scoped["main_group"])
+        if included:
+            soft.applied("scope", name)
 
-    def support_block():
-        supports = calculate("support_options", group=MAIN_GROUP, position=2)["candidates"]
-        soft(len(supports) >= 12, "at least 12 support candidates", len(supports))
-        edits = [{"kind": "support", "group": MAIN_GROUP, "position": 2, "id": candidate["id"]}
-                 for candidate in supports[:12]]
-        state["edits"] = edits
-        support_trials = calculate("compare", profiles=profiles, candidates=edits)["results"]
-        soft(all("profiles" in row for row in support_trials), "every support trial has profiles", support_trials[:1])
-        saved = calculate("apply", edit=edits[0])["xml"]
-        recalculated = calculate("review", saved, manual=profiles)
-        soft.close(recalculated["profiles"]["boss"]["stats"]["FullDPS"],
-                   support_trials[0]["profiles"]["boss"]["stats"]["FullDPS"], rel=1e-8,
-                   label="applied support recalculates to its ranked FullDPS")
-    soft.run("support compare/apply", support_block)
+        # Boss decisions: a borderline switch's on_minus_off equals the FullDPS you get by forcing it on.
+        boss = review["profiles"]["boss"]
+        borderline = next((d for d in boss["decisions"] if d.get("borderline") and d.get("value") is False
+                           and "FullDPS" in (d.get("on_minus_off") or {})), None)
+        if borderline:
+            forced = workbench("review", xml, manual={"boss": {borderline["key"]: True}})
+            soft.close(forced["profiles"]["boss"]["stats"]["FullDPS"] - boss["stats"]["FullDPS"],
+                       borderline["on_minus_off"]["FullDPS"], abs=0.02, rel=1e-8,
+                       label=label(f"forcing {borderline['key']} on moves boss FullDPS by its on_minus_off"))
+            soft.applied("on_minus_off", name)
 
-    def gear_block():
-        build = ET.fromstring(monk)
-        slot = "Helmet"
-        original_id = build.find(f'./Items/ItemSet/Slot[@name="{slot}"]').get("itemId")
-        raw = build.find(f'./Items/Item[@id="{original_id}"]').text.strip()
-        item = {"kind": "gear", "slot": slot, "raw": raw}
-        invalid = {**item, "raw": "Not an item"}
-        gear_trials = calculate("compare", profiles=profiles, candidates=[item, invalid, item])["results"]
-        soft(abs(gear_trials[0]["profiles"]["boss"]["delta"]["FullDPS"]) < 0.01, "same helmet is a zero delta",
-             gear_trials[0]["profiles"]["boss"]["delta"]["FullDPS"])
-        soft(bool(gear_trials[1]["error"]), "invalid item reports an error", gear_trials[1])
-        soft(gear_trials[2]["profiles"] == gear_trials[0]["profiles"], "repeat trial is deterministic", None)
-        upgraded = calculate("compare", profiles=profiles,
-                             candidates=[{"kind": "gear", "slot": "Weapon 1", "target": True}])["results"][0]
-        soft(upgraded["profiles"]["boss"]["delta"]["FullDPS"] > 0, "target weapon raises FullDPS",
-             upgraded["profiles"]["boss"]["delta"]["FullDPS"])
-        saved = ET.fromstring(calculate("apply", edit=item)["xml"])
-        soft(saved.find(f'./Items/ItemSet/Slot[@name="{slot}"]').get("itemId") != original_id,
-             "applied helmet gets a new item id", None)
-    soft.run("gear compare/apply", gear_block)
+        # Supports: a ranked candidate, applied, recalculates to its ranked FullDPS.
+        profiles = {pname: value["overlay"] for pname, value in review["profiles"].items()}
+        support = None
+        for group, xml_index in [(g, xi) for g, xi in pairs if g == main_group] + [(g, xi) for g, xi in pairs if g != main_group]:
+            # Socket positions follow the XML <Gem> order; a support gem's skillId starts with "Support".
+            gems = skills[xml_index - 1].findall("Gem")
+            for position in [i for i, gem in enumerate(gems, start=1) if (gem.get("skillId") or "").startswith("Support")][:2]:
+                try:
+                    options = workbench("support_options", xml, group=group, position=position)["candidates"]
+                except AssertionError:
+                    continue
+                if options:
+                    support = (group, position, options)
+                    break
+            if support:
+                break
+        edit = None
+        if support:
+            group, position, options = support
+            edits = [{"kind": "support", "group": group, "position": position, "id": c["id"]} for c in options[:12]]
+            trials = workbench("compare", xml, profiles=profiles, candidates=edits)["results"]
+            soft(all("profiles" in row for row in trials), label("every support trial has profiles"), trials[:1])
+            applied_xml = workbench("apply", xml, edit=edits[0])["xml"]
+            again = workbench("review", applied_xml, manual=profiles)
+            soft.close(again["profiles"]["boss"]["stats"]["FullDPS"], trials[0]["profiles"]["boss"]["stats"]["FullDPS"],
+                       rel=1e-8, abs=0.02, label=label("applied support recalculates to its ranked FullDPS"))
+            edit = edits[0]
+            soft.applied("support", name)
 
-    def explicit_block():
-        explicit = monk.replace("</ConfigSet>",
-                                '<Input name="conditionKilledRecently" boolean="false"/>'
-                                '<Input name="multiplierRage" number="0"/></ConfigSet>', 1)
-        config = ET.fromstring(calculate("apply", explicit, edit=state["edits"][0])["xml"]).find("./Config/ConfigSet")
-        soft(config.find('Input[@name="conditionKilledRecently"]').get("boolean") == "false",
-             "apply keeps explicit false", None)
-        soft(config.find('Input[@name="multiplierRage"]').get("number") == "0", "apply keeps explicit zero", None)
-    soft.run("explicit config preserved", explicit_block)
+        # Gear: swapping in the slot's own item is a zero delta; bad input errors; repeats are deterministic.
+        gear = gear_candidate(root)
+        if gear:
+            slot, item_id, raw = gear
+            item = {"kind": "gear", "slot": slot, "raw": raw}
+            trials = workbench("compare", xml, profiles=profiles,
+                               candidates=[item, {**item, "raw": "Not an item"}, item])["results"]
+            soft(abs(trials[0]["profiles"]["boss"]["delta"]["FullDPS"]) < 0.01,
+                 label(f"same {slot} item is a zero delta"), trials[0]["profiles"]["boss"]["delta"]["FullDPS"])
+            soft(bool(trials[1]["error"]), label("invalid item reports an error"), trials[1])
+            soft(trials[2]["profiles"] == trials[0]["profiles"], label("repeat trial is deterministic"), None)
+            swapped = ET.fromstring(workbench("apply", xml, edit=item)["xml"])
+            soft(swapped.find(f'./Items/ItemSet/Slot[@name="{slot}"]').get("itemId") != item_id,
+                 label("applied item gets a new item id"), None)
+            soft.applied("gear", name)
+            edit = edit or item
 
-    for name in ("attack", "spell-fireball", "minion-zombie", "dot-contagion"):
-        def corpus_block(name=name):
-            baseline = calculate("review", fixture(corpus, name))["baseline"]
-            soft(bool(baseline["stats"] and baseline["export_stats"]), f"{name} review has stats", None)
-        soft.run(f"corpus {name}", corpus_block)
+        # Explicit false/zero config survives an apply, compared against the fixture's own XML, plus two injected keys.
+        injected = xml.replace("</ConfigSet>", '<Input name="conditionKilledRecently" boolean="false"/>'
+                                               '<Input name="multiplierRage" number="0"/></ConfigSet>', 1)
+        if edit:
+            before = input_attrs(active_config_inputs(ET.fromstring(injected)))
+            after = input_attrs(active_config_inputs(ET.fromstring(workbench("apply", injected, edit=edit)["xml"])))
+            soft(after.get("conditionKilledRecently", {}).get("boolean") == "false", label("apply keeps injected explicit false"),
+                 after.get("conditionKilledRecently"))
+            soft(after.get("multiplierRage", {}).get("number") == "0", label("apply keeps injected explicit zero"),
+                 after.get("multiplierRage"))
+            lost = {k: v for k, v in before.items() if after.get(k) != v}
+            soft(not lost, label("apply keeps every imported input exactly as the fixture has it"), list(lost.items())[:3])
+            soft.applied("explicit_config", name)
 
-    def fireball_block():
-        fireball = ET.fromstring(fixture(corpus, "spell-fireball"))
-        config = fireball.find("./Config")
-        if config is None:
-            config = ET.SubElement(fireball, "Config")
-        active = config.find(f'ConfigSet[@id="{config.get("activeConfigSet", "1")}"]')
-        if active is None:
-            active = config
-        ET.SubElement(active, "Input", name="conditionCritRecently", boolean="true")
-        ET.SubElement(active, "Input", name="conditionKilledRecently", boolean="true")
-        fb = calculate("review", ET.tostring(fireball, encoding="unicode"))
-        boss = {row["key"]: row for row in fb["profiles"]["boss"]["decisions"]}
-        soft(boss["conditionCritRecently"]["imported"] is True, "crit recently imported", boss["conditionCritRecently"])
-        soft(bool(boss["conditionCritRecently"]["borderline"]), "crit recently borderline", boss["conditionCritRecently"])
-        soft(boss["conditionCritRecently"]["value"] is False, "crit recently off for boss", boss["conditionCritRecently"])
-        soft(boss["conditionKilledRecently"]["value"] is False, "killed recently off for boss",
-             boss["conditionKilledRecently"])
-    soft.run("fireball decisions", fireball_block)
+        # What-If "100% more damage": never lowers DPS, and raises it for a skill that hits (PoB writes buildup only for hits).
+        whatif = calc(xml, include_groups=False, what_if_mods=["100% more Damage"])["what_if_results"][0]
+        hits = any(row["stun_ailment"].get(k, 0) > 0 for row in rows if row["group"] == main_group for k in STUN_KEYS)
+        soft(finite(whatif["new_dps"]) and whatif["dps_delta_pct"] >= 0, label("100% more damage never lowers DPS"), whatif)
+        if hits:
+            soft(whatif["dps_delta_pct"] > 0, label("100% more damage raises DPS for a hit skill"), whatif)
+            soft.applied("what_if_hit", name)
 
-    def stun_ailment_block():
-        # D (encounter-widening-decisions.md): /api/calc carries stun_ailment, the four *BuildupAvg outputs
-        # (CalcOffence.lua:5568-5586), under the saved config and under the Uber scenario. Present, finite, >= 0;
-        # a non-finite value is omitted by headless_calc.lua, so a missing key fails here too.
-        for overrides in ({}, {"enemyIsBoss": "Uber"}):
-            payload = json.dumps({"xml": monk, "include_groups": False, "overrides": overrides}).encode()
-            request = urllib.request.Request(endpoint.rstrip("/") + "/api/calc", data=payload,
-                                             headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(request, timeout=105) as result:
-                block = json.load(result).get("stun_ailment")
-            ok = isinstance(block, dict) and all(
-                isinstance(block.get(k), (int, float)) and math.isfinite(block[k]) and block[k] >= 0
-                for k in ("HeavyStun", "Freeze", "Electrocute", "Pin"))
-            soft(ok, f"/api/calc stun_ailment present, finite, >= 0 under {overrides or 'saved config'}", block)
-            print(f"stun_ailment under {overrides or 'saved config'}: {block}")
-    soft.run("calc stun_ailment", stun_ailment_block)
+        check_stun(name, xml, saved, rows, main_group)
+
+    def check_stun(name, xml, saved, rows, main_group):
+        """Per fixture and per row: the four buildup keys, enemy_poise, tier invariance, and the main-group block."""
+        label = lambda text: f"[{name}] {text}"  # noqa: E731
+        blocks = [("top-level stun_ailment", saved["stun_ailment"])] + [
+            (f"row {r['group']}.{r['active']} stun_ailment", r["stun_ailment"]) for r in rows]
+        for where, block in blocks:
+            soft(all(finite(block.get(k)) and block[k] >= 0 for k in STUN_KEYS), label(f"{where} has four finite keys >= 0"), block)
+        soft(all(finite(saved["enemy_poise"].get(k)) and saved["enemy_poise"][k] > 0 for k in STUN_KEYS),
+             label("enemy_poise has four finite keys > 0"), saved["enemy_poise"])
+
+        # The top-level block is PoB's mainSocketGroup output: it equals one row of the main group.
+        soft(any(r["stun_ailment"] == saved["stun_ailment"] for r in rows if r["group"] == main_group),
+             label("top-level stun_ailment equals a row of PoB's main group"), (saved["stun_ailment"], main_group))
+
+        # Each row's block is that row's own PoB output: the scan row's raw stats carry the same four *BuildupAvg values.
+        scan = {(r["group"], r["active"]): r for r in workbench("scan", xml)["groups"]}
+        for r in rows:
+            raw = scan.get((r["group"], r["active"]), {}).get("stats", {})
+            expected = {k: round(max(0, raw.get(f"{k}BuildupAvg", 0)), 4) for k in STUN_KEYS}
+            soft(all(math.isclose(r["stun_ailment"][k], expected[k], abs_tol=1e-4) for k in STUN_KEYS),
+                 label(f"row {r['group']}.{r['active']} stun_ailment equals the scan row's PoB *BuildupAvg"),
+                 (r["stun_ailment"], expected))
+            # CalcOffence only writes buildup when skillFlags.hit is set, so a row with no hit damage at all has none.
+            # (Freeze is not cold-only: *CanFreeze flags let other damage types build it, so no per-type claim is made.)
+            hit_types = ("Physical", "Lightning", "Cold", "Fire", "Chaos")
+            if raw and not any(raw.get(f"{t}HitAverage") or raw.get(f"{t}CritAverage") for t in hit_types):
+                soft(all(v == 0 for v in r["stun_ailment"].values()), label(f"row {r['group']}.{r['active']} has no hit damage and no buildup"),
+                     r["stun_ailment"])
+                soft.applied("no_hit_no_buildup", name)
+
+        # Tiers at a pinned level and pinned enemy mitigation.
+        per_tier = {}
+        for tier in TIERS:
+            data = calc(xml, {**PIN_ENEMY, "enemyIsBoss": tier})
+            per_tier[tier] = data
+            for k in STUN_KEYS:
+                expected = poise_threshold(PIN_LEVEL, tier)
+                soft(abs(data["enemy_poise"].get(k, -1) - expected) <= 1,
+                     label(f"enemy_poise {k} under {tier} = floor(table[{PIN_LEVEL}] x tier MORE)"),
+                     (data["enemy_poise"].get(k), expected))
+        soft(per_tier["Uber"]["enemy_poise"] == per_tier["Pinnacle"]["enemy_poise"], label("Uber enemy_poise equals Pinnacle"),
+             (per_tier["Uber"]["enemy_poise"], per_tier["Pinnacle"]["enemy_poise"]))
+        soft(MONSTER_POISE_THRESHOLD[PIN_LEVEL - 1] == per_tier["None"]["enemy_poise"]["HeavyStun"],
+             label("None-tier threshold equals PoB's table value (no other threshold mods on this build)"),
+             per_tier["None"]["enemy_poise"])
+
+        def product(tier, row_pick, k):
+            data = per_tier[tier]
+            block = data["stun_ailment"] if row_pick is None else next(
+                r for r in data["groups"] if (r["group"], r["active"]) == row_pick)["stun_ailment"]
+            return block[k] * data["enemy_poise"][k], data["enemy_poise"][k]
+
+        # buildup x threshold is hit damage x PoB's scale, so it does not move with the tier's threshold. Rounding of the
+        # four-decimal buildup bounds the error at 0.00005 x threshold per side. Uber also takes 70% less damage.
+        for pick in [None] + [(r["group"], r["active"]) for r in rows]:
+            where = "top-level" if pick is None else f"row {pick[0]}.{pick[1]}"
+            for k in STUN_KEYS:
+                ref, ref_t = product("None", pick, k)
+                for tier in ("Boss", "Pinnacle"):
+                    value, t = product(tier, pick, k)
+                    soft(abs(value - ref) <= 0.00005 * (t + ref_t) + 1e-4 * max(value, ref),
+                         label(f"{where} {k}: buildup x threshold under {tier} equals None"), (value, ref))
+                uber, ut = product("Uber", pick, k)
+                pinn, pt = product("Pinnacle", pick, k)
+                scale = 1 + UBER_DAMAGE_TAKEN_MORE / 100
+                soft(abs(uber - pinn * scale) <= 0.00005 * (ut + pt) + 1e-4 * max(uber, pinn),
+                     label(f"{where} {k}: Uber buildup x threshold = Pinnacle x {scale:g}"), (uber, pinn * scale))
+        soft.applied("stun_tiers", name)
+
+    for name in CORPUS:
+        soft.run(f"corpus {name}", lambda name=name: check_build(name))
+
+    # A conditional invariant must have had something to check somewhere in the corpus, or it proves nothing.
+    for invariant in ("scope", "on_minus_off", "support", "gear", "explicit_config", "what_if_hit", "no_hit_no_buildup", "stun_tiers"):
+        soft(bool(soft.exercised.get(invariant)), f"conditional invariant '{invariant}' ran on at least one fixture",
+             soft.exercised)
+    print("conditional invariants ran on:", {k: v for k, v in sorted(soft.exercised.items())})
 
     print(f"{soft.passed} checks passed, {len(soft.failures)} failed")
     if soft.failures:

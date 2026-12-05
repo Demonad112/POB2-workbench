@@ -191,12 +191,30 @@ local function collectStunAilment(out)
   return res
 end
 
+-- Enemy poise thresholds, the divisor in PoB's buildup formula, computed with the same expression as CalcOffence.lua:5570
+-- (floor(data.monsterPoiseThresholdTable[env.enemyLevel] * calcLib.mod(enemyDB, ...)), same mod names, same `false` args)
+-- from the calc env's own enemyDB, so the boss-tier PoiseThreshold MORE mods (ConfigOptions.lua:2024-2108) and any
+-- overrides are included. Missing env or table entry: key omitted.
+local function collectEnemyPoise(env)
+  local res = setmetatable({}, { __jsontype = "object" })
+  local enemyDB = env and env.enemyDB
+  local base = enemyDB and data.monsterPoiseThresholdTable and data.monsterPoiseThresholdTable[env.enemyLevel]
+  if not base then return res end
+  for _, k in ipairs(STUN_AILMENT_KEYS) do
+    local n = math.floor(base * calcLib.mod(enemyDB, nil, "PoiseThreshold", k .. "Threshold",
+      k == "HeavyStun" and "EnemyStunThreshold", (k == "Freeze" or k == "Electrocute") and "EnemyAilmentThreshold"))
+    if n == n and n ~= math.huge and n ~= -math.huge then res[k] = n end
+  end
+  return res
+end
+
 local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff, includeGroups, overrides)
   loadXml(xmlPath)
   -- Scenario (Go deeper): validated flat config overrides, applied to the active ConfigSet before evaluating.
   local appliedOverrides = autoconfig.applyOverrides(overrides)
 
   local out = build.calcsTab.mainOutput or {}
+  local mainEnv = build.calcsTab.mainEnv
   local baseCombined = numOrZero(out.CombinedDPS or out.TotalDPS)
   local baseEhp = numOrZero(out.TotalEHP)
 
@@ -225,6 +243,8 @@ local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff, includeGroup
           average_damage = math.floor(numOrZero(gOut.AverageDamage) * 100 + 0.5) / 100,
           speed = math.floor(numOrZero(gOut.Speed) * 1000 + 0.5) / 1000,
           show_average = showAvg and true or false,
+          -- Per-skill buildup from this row's own calc (same output the DPS above comes from).
+          stun_ailment = collectStunAilment(gOut),
         }
       end
       sg.mainActiveSkill = oldActive
@@ -281,7 +301,9 @@ local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff, includeGroup
 
   local defences = collectDefences(out)
   -- `out` is the scenario-applied mainOutput captured above, the same table the defences come from.
+  -- PoB's mainSocketGroup output (not necessarily the group a UI card picks; see groups[].stun_ailment for per-skill).
   local stunAilment = collectStunAilment(out)
+  local enemyPoise = collectEnemyPoise(mainEnv)
   local flasksOffDefences = nil
   if includeFlasksOff then
     local toggled = {}
@@ -309,6 +331,7 @@ local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff, includeGroup
     flasks_off_defences = flasksOffDefences,
     what_if_results = whatIfResults,
     stun_ailment = stunAilment,
+    enemy_poise = enemyPoise,
     overrides_applied = next(appliedOverrides) and appliedOverrides or nil,
   })
 end
