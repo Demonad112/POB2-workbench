@@ -1,4 +1,4 @@
-# Grill state: PoB2 Workbench direction (resumed 2026-12-05)
+# Grill state: PoB2 Workbench direction (complete 2026-12-05)
 
 _Snapshot of the grilling session on [feature-first-plan.md](feature-first-plan.md). The grilling found a different product than the plan describes. Where the two disagree, this document wins. The Lua engine was validated in a separate chat ([lua-validation-report.md](lua-validation-report.md)); the grill resumed with that evidence._
 
@@ -61,19 +61,19 @@ Report: [lua-validation-report.md](lua-validation-report.md). Key facts used her
 - Make the comparator treat inf == inf as a match.
 - Regenerate the three fixtures' PlayerStats, or strip them.
 
-## Confidence (after 10 questions; question cap reached)
+## Confidence (final, owner confirmed the defaults on 2026-12-05)
 
-| Branch | Weight | Score | What's still open |
-|---|---|---|---|
-| B1 Lua findings → decisions | 20 | 90% | Default test-debt handling (§3) not confirmed |
-| B2 Go-deeper UX contract | 15 | 80% | Scenario selector placement (default below) |
-| B3 Hosting | 15 | 80% | Host choice delegated to the research chat (D16) |
-| B4 Progression and learning layer | 25 | 85% | PoB bridge assumed; toggle placement |
-| B5 Scope | 15 | 90% | Batch order to be confirmed in the outline |
-| B6 Presets hand-off | 10 | 90% | Hand-off prompt (§7) |
-| **Total** | | **86%** | |
+| Branch | Weight | Score |
+|---|---|---|
+| B1 Lua findings → decisions | 20 | 100% |
+| B2 Go-deeper UX contract | 15 | 95% |
+| B3 Hosting (delegated, D16) | 15 | 85% |
+| B4 Progression and learning layer | 25 | 95% |
+| B5 Scope | 15 | 100% |
+| B6 Presets hand-off | 10 | 100% |
+| **Total** | | **96%** |
 
-**Defaults that close the gaps (confirming them brings the total to ≥95%):**
+**D22. Defaults, confirmed by the owner:**
 1. Test debt is handled as listed in §3.
 2. The scenario selector is a small dropdown (None / Boss / Pinnacle / Uber + enemy level) inside each card's Go-deeper area. It shows at Intermediate and above. The default comes from the build's saved config.
 3. The level toggle sits in the existing header bar. That's the only layout addition (D17).
@@ -83,10 +83,7 @@ Report: [lua-validation-report.md](lua-validation-report.md). Key facts used her
 
 ## 4. Open branches
 
-All branches are decided or handed off. What remains:
-- the owner confirms the defaults above;
-- then `docs/plans/outline.md`;
-- then two separate chats: hosting research (§6) and presets brainstorm (§7).
+All branches are decided or handed off. The outline is in [outline.md](outline.md). Next come two separate chats: hosting research (§6) and presets brainstorm (§7).
 
 ---
 
