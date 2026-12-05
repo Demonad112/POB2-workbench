@@ -205,12 +205,88 @@ class TestDaemonTimeoutRecovery(unittest.TestCase):
         res = self.daemon.request("calc", SAMPLE_XML, extra={"tag": "fast"}, cacheable=False)
         self.assertEqual(res, {"tag": "fast"})
 
+    def test_request_stats_mark_first_job_after_boot_as_cold(self):
+        self.daemon.request("calc", SAMPLE_XML, extra={"tag": "a"}, cacheable=False)
+        first = self.daemon.last_request_stats()
+        self.assertEqual(first["daemon_op"], "calc")
+        self.assertEqual(first["calls_since_boot"], 0)
+        self.assertIn("boot_ms", first)
+        self.assertIn("lock_wait_ms", first)
+        self.daemon.request("calc", SAMPLE_XML, extra={"tag": "b"}, cacheable=False)
+        second = self.daemon.last_request_stats()
+        self.assertEqual(second["calls_since_boot"], 1)
+        self.assertNotIn("boot_ms", second)
+        # A restart resets the counter: the next job is cold again.
+        self.daemon.shutdown()
+        self.daemon.request("calc", SAMPLE_XML, extra={"tag": "c"}, cacheable=False)
+        self.assertEqual(self.daemon.last_request_stats()["calls_since_boot"], 0)
+
+    def test_warm_daemon_boots_and_runs_one_job(self):
+        self.assertFalse(self.daemon.is_alive())
+        self.assertTrue(server.warm_daemon(self.daemon))
+        self.assertTrue(self.daemon.is_alive())
+        self.assertEqual(self.daemon.calls_since_boot, 1)
+
     def test_boot_timeout_raises_and_kills(self):
         self.script.write_text("import time\ntime.sleep(30)\n")
         self.daemon.boot_timeout = 1
         with self.assertRaises(RuntimeError):
             self.daemon.request("calc", SAMPLE_XML, extra={"tag": "x"}, cacheable=False)
         self.assertIsNone(self.daemon.proc)
+
+
+class TestWarmup(unittest.TestCase):
+    def test_warmup_sends_the_same_apply_the_ui_sends(self):
+        d = server.LuaJitDaemon("/tmp/d", "/tmp/driver.lua")
+        sent = []
+        d.boot = lambda: None
+        d._send_locked = lambda req_obj: sent.append(req_obj) or {"groups": []}
+        self.assertTrue(server.warm_daemon(d))
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0]["op"], "autoconfig_apply")
+        self.assertEqual(sent[0]["profile"], "sustained_boss")
+        self.assertIs(sent[0]["apply_all_profiles"], False)
+
+    def test_warmup_skips_job_when_a_request_is_queued(self):
+        d = server.LuaJitDaemon("/tmp/d", "/tmp/driver.lua")
+        sent = []
+        d.boot = lambda: setattr(d, "waiting", 1)  # a user request queues while the daemon boots
+        d._send_locked = lambda req_obj: sent.append(req_obj) or {"groups": []}
+        self.assertTrue(server.warm_daemon(d))
+        self.assertEqual(sent, [])
+
+    def test_waiting_counts_requests_queued_on_the_lock(self):
+        d = server.LuaJitDaemon("/tmp/d", "/tmp/driver.lua")
+        d._send_locked = lambda req_obj: {"groups": []}
+        d.lock.acquire()
+        t = threading.Thread(target=d.request, args=("calc", SAMPLE_XML), kwargs={"cacheable": False})
+        t.start()
+        deadline = time.monotonic() + 2
+        while d.waiting == 0 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(d.waiting, 1)
+        d.lock.release()
+        t.join(timeout=2)
+        self.assertEqual(d.waiting, 0)
+
+    def test_warmup_failure_is_swallowed(self):
+        d = server.LuaJitDaemon("/tmp/d", "/tmp/driver.lua")
+        def boom(_req):
+            raise RuntimeError("daemon would not boot")
+        d.boot = lambda: None
+        d._send_locked = boom
+        self.assertFalse(server.warm_daemon(d))
+        self.assertFalse(server.warm_daemon(d, xml_path="/nonexistent/warmup.xml"))
+
+    def test_warmup_fixture_matches_frontend_sample(self):
+        """worker/ is the Docker build context, so the sample is copied in; keep the copy in sync."""
+        import re
+        js = Path(__file__).resolve().parent.parent / "js" / "sample-build.js"
+        if not js.is_file():
+            self.skipTest("js/sample-build.js not present (running outside the repo checkout)")
+        sample = re.search(r"const SAMPLE_XML = `([\s\S]*?)`;", js.read_text(encoding="utf-8")).group(1)
+        self.assertEqual(Path(server.WARMUP_XML_PATH).read_text(encoding="utf-8"), sample)
+        server.validate_pob2_xml(sample)
 
 
 class TestInputLimits(unittest.TestCase):
@@ -303,6 +379,63 @@ class TestHttpEndpoints(unittest.TestCase):
                 urllib.request.urlopen(req, timeout=5)
             self.assertEqual(ctx.exception.code, 400)
             run.assert_not_called()
+
+    def _post_capturing_log(self, path, body):
+        import contextlib, io
+        out = io.StringIO()
+        req = urllib.request.Request(self._url(path), data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        status = None
+        with contextlib.redirect_stdout(out):
+            try:
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    status = resp.status
+            except urllib.error.HTTPError as exc:
+                status = exc.code
+            # The handler logs in a finally after the response is flushed: give it a moment.
+            deadline = time.monotonic() + 2
+            while "[timing] " not in out.getvalue() and time.monotonic() < deadline:
+                time.sleep(0.01)
+        lines = [l for l in out.getvalue().splitlines() if l.startswith("[timing] ")]
+        self.assertEqual(len(lines), 1, out.getvalue())
+        fields = dict(kv.split("=", 1) for kv in lines[0][len("[timing] "):].split(" "))
+        return status, fields
+
+    def test_timing_log_line_per_post(self):
+        def fake_request(op, xml_text, extra=None, **_kw):
+            server.DAEMON._tls.stats = {"daemon_op": op, "cache_hit": False, "lock_wait_ms": 7,
+                                        "calls_since_boot": 3}
+            return {"groups": [{}, {}], "active_config_set_id": 2}
+        with mock.patch.object(server.DAEMON, "request", side_effect=fake_request):
+            status, f = self._post_capturing_log("/autoconfig/apply", {"xml": SAMPLE_XML})
+        self.assertEqual(status, 200)
+        self.assertEqual(f["path"], "/autoconfig/apply")
+        self.assertEqual(f["op"], "autoconfig_apply")
+        self.assertEqual(f["status"], "200")
+        self.assertEqual(f["state"], "warm")
+        self.assertEqual(f["lock_wait_ms"], "7")
+        self.assertEqual(f["groups"], "2")
+        self.assertEqual(f["xml_bytes"], str(len(SAMPLE_XML.encode())))
+
+    def test_timing_log_records_cold_504(self):
+        def fake_request(op, xml_text, extra=None, **_kw):
+            server.DAEMON._tls.stats = {"daemon_op": op, "cache_hit": False, "lock_wait_ms": 0,
+                                        "boot_ms": 4000, "calls_since_boot": 0}
+            raise server.subprocess.TimeoutExpired(cmd="luajit", timeout=90)
+        with mock.patch.object(server.DAEMON, "request", side_effect=fake_request):
+            status, f = self._post_capturing_log("/autoconfig/compare", {"xml": SAMPLE_XML})
+        self.assertEqual(status, 504)
+        self.assertEqual(f["status"], "504")
+        self.assertEqual(f["state"], "cold")
+        self.assertEqual(f["boot_ms"], "4000")
+        self.assertEqual(f["groups"], "-")
+
+    def test_timing_log_on_bad_request(self):
+        status, f = self._post_capturing_log("/api/calc", {})
+        self.assertEqual(status, 400)
+        self.assertEqual(f["op"], "-")
+        self.assertEqual(f["state"], "-")
+        self.assertEqual(f["xml_bytes"], "-")
 
 
 if __name__ == "__main__":

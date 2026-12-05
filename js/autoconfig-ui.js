@@ -439,7 +439,9 @@
         profile: selectedProfile,
         locks: userLocks,
         overrides: userOverrides,
-        applyAllProfiles: true,
+        // profile_outputs (the other four profiles' summaries) has no consumer here; computing them
+        // cost 10-30% of apply time on a 0.15-CPU worker. The Compare panel uses /autoconfig/compare.
+        applyAllProfiles: false,
       });
       if (generation !== buildGeneration) return;
       applyData = applied;

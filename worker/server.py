@@ -46,6 +46,9 @@ MAX_WHAT_IF_MODS = 20
 MAX_WHAT_IF_MOD_LEN = 300
 MAX_CACHE_ENTRIES = 64
 LUA_DRIVER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "headless_calc.lua")
+WARMUP_XML_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "warmup_build.xml")
+# WARMUP=0 disables the boot-time throwaway job (unit tests and local dev that do not want it).
+WARMUP = os.environ.get("WARMUP", "1").strip() != "0"
 
 BASE64_RE = re.compile(r"^[A-Za-z0-9_\-+/=]+$")
 SERVER_START_TIME = time.monotonic()
@@ -186,6 +189,27 @@ class LuaJitDaemon:
         self.cache_hits = 0
         self.cache_misses = 0
         self.cache = OrderedDict()
+        self.calls_since_boot = 0
+        self.waiting = 0  # request() calls queued on self.lock; warm_daemon yields to them
+        # Per-thread stats of the last request() call, read by the HTTP handler's timing log.
+        self._tls = threading.local()
+
+    def reset_request_stats(self):
+        self._tls.stats = None
+
+    def last_request_stats(self) -> dict:
+        return dict(getattr(self._tls, "stats", None) or {})
+
+    def _stat(self, **kv):
+        stats = getattr(self._tls, "stats", None)
+        if stats is not None:
+            stats.update(kv)
+
+    def boot(self):
+        """Start the daemon if it is not running (no job). Used by warm_daemon."""
+        with self.lock:
+            if not self.is_alive():
+                self._start_locked()
 
     def is_alive(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
@@ -229,6 +253,8 @@ class LuaJitDaemon:
 
     def _start_locked(self):
         self._kill_locked()
+        self.calls_since_boot = 0
+        boot_t0 = time.monotonic()
         if self.on_before_start is not None:
             self.on_before_start()
         src_dir = os.path.join(self.pob2_dir, "src")
@@ -250,6 +276,7 @@ class LuaJitDaemon:
                     raise subprocess.TimeoutExpired(cmd="luajit --daemon", timeout=self.boot_timeout)
                 line = self._read_line_with_timeout(remaining)
                 if "__POB2_READY__" in line:
+                    self._stat(boot_ms=int((time.monotonic() - boot_t0) * 1000))
                     return
         except subprocess.TimeoutExpired:
             self._kill_locked()
@@ -261,6 +288,8 @@ class LuaJitDaemon:
     def _send_locked(self, req_obj: dict) -> dict:
         if not self.is_alive():
             self._start_locked()
+        self._stat(calls_since_boot=self.calls_since_boot)
+        self.calls_since_boot += 1
         payload_line = (json.dumps(req_obj, separators=(",", ":")) + "\n").encode("utf-8")
         self.proc.stdin.write(payload_line)
         self.proc.stdin.flush()
@@ -296,21 +325,33 @@ class LuaJitDaemon:
             separators=(",", ":"),
         )
         cache_key = hashlib.sha256(cache_material.encode("utf-8")).hexdigest()
+        self._tls.stats = {"daemon_op": op, "cache_hit": False}
 
         if cacheable:
             with self.cache_lock:
                 if cache_key in self.cache:
                     self.cache.move_to_end(cache_key)
                     self.cache_hits += 1
+                    self._stat(cache_hit=True)
                     return self.cache[cache_key]
                 self.cache_misses += 1
 
-        with self.lock:
+        lock_t0 = time.monotonic()
+        with self.cache_lock:
+            self.waiting += 1
+        try:
+            self.lock.acquire()
+        finally:
+            with self.cache_lock:
+                self.waiting -= 1
+        try:
+            self._stat(lock_wait_ms=int((time.monotonic() - lock_t0) * 1000))
             if cacheable:
                 with self.cache_lock:
                     if cache_key in self.cache:
                         self.cache.move_to_end(cache_key)
                         self.cache_hits += 1
+                        self._stat(cache_hit=True)
                         return self.cache[cache_key]
 
             with tempfile.TemporaryDirectory(prefix="pob2_daemon_") as tmpdir:
@@ -352,6 +393,8 @@ class LuaJitDaemon:
                             continue
                         raise RuntimeError(f"LuaJIT daemon failed after restart: {exc}") from exc
                 raise RuntimeError(f"LuaJIT daemon failed: {last_err}")
+        finally:
+            self.lock.release()
 
     def shutdown(self):
         with self.lock:
@@ -393,6 +436,40 @@ WORKBENCH_DAEMON = (
         runtime_lock=RUNTIME_LOCK,
     )
 )
+
+
+def warm_daemon(daemon=None, xml_path: str = WARMUP_XML_PATH) -> bool:
+    """Boot the LuaJIT daemon, then, unless a user request is already queued, run one throwaway
+    AutoConfig apply on the bundled sample build.
+
+    Measured at 0.15 CPU on the sample build: daemon boot ~25s, first job ~17s, later jobs 8-12s.
+    On Render free the page's /health ping usually wakes the instance well before the user's first
+    apply, so both costs are paid here instead (first apply 43s -> ~10s). A request that arrives
+    during boot would have paid the boot anyway; the throwaway job is skipped so it is not delayed
+    further. The job uses the op and options the UI sends, so it also warms the autoconfig engine
+    and group extraction. Never raises: failure is logged and the first user request boots the
+    daemon as before."""
+    daemon = daemon or DAEMON
+    t0 = time.monotonic()
+    try:
+        with open(xml_path, "r", encoding="utf-8") as f:
+            xml_text = validate_pob2_xml(f.read())
+        daemon.boot()
+        boot_ms = int((time.monotonic() - t0) * 1000)
+        if any(d is not None and d.waiting for d in (daemon, DAEMON, WORKBENCH_DAEMON)):
+            print(f"[warmup] booted ms={boot_ms}; job skipped, a request is queued", flush=True)
+            return True
+        daemon.request("autoconfig_apply", xml_text, extra={
+            "profile": "sustained_boss",
+            "locks": {},
+            "overrides": {},
+            "apply_all_profiles": False,
+        })
+    except Exception as exc:  # noqa: BLE001 - a failed warmup must never take the worker down
+        print(f"[warmup] failed after {int((time.monotonic() - t0) * 1000)}ms: {type(exc).__name__}: {exc}", flush=True)
+        return False
+    print(f"[warmup] ok ms={int((time.monotonic() - t0) * 1000)} boot_ms={boot_ms}", flush=True)
+    return True
 
 
 def run_pob2_luajit(xml_text: str, what_if_mods: list, options=None) -> dict:
@@ -512,6 +589,9 @@ class WorkerHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
 
     def _send_json(self, status: int, payload: dict):
+        self._resp_status = status
+        groups = payload.get("groups") if isinstance(payload, dict) else None
+        self._resp_groups = len(groups) if isinstance(groups, list) else None
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self._send_cors_headers()
@@ -600,6 +680,44 @@ class WorkerHandler(BaseHTTPRequestHandler):
             self._send_json(401, {"error": "Unauthorized"})
             return
 
+        t0 = time.monotonic()
+        self._timing_xml_bytes = None
+        self._resp_status = None
+        self._resp_groups = None
+        DAEMON.reset_request_stats()
+        WORKBENCH_DAEMON.reset_request_stats()
+        try:
+            self._handle_post(path)
+        finally:
+            self._log_timing(path, t0)
+
+    def _log_timing(self, path: str, t0: float):
+        """One line per POST so prod 504s can be diagnosed from logs: wall time, how long the job
+        queued on RUNTIME_LOCK, and whether the daemon was cold (booted for, or first job since boot)."""
+        stats = DAEMON.last_request_stats() or WORKBENCH_DAEMON.last_request_stats()
+        if not stats:
+            state = "-"
+        elif stats.get("cache_hit"):
+            state = "cache"
+        elif "boot_ms" in stats or stats.get("calls_since_boot") == 0:
+            state = "cold"
+        else:
+            state = "warm"
+        fields = {
+            "path": path,
+            "op": stats.get("daemon_op", "-"),
+            "status": self._resp_status or "-",
+            "ms": int((time.monotonic() - t0) * 1000),
+            "lock_wait_ms": stats.get("lock_wait_ms", 0),
+            "boot_ms": stats.get("boot_ms", 0),
+            "state": state,
+            "calls_since_boot": stats.get("calls_since_boot", "-"),
+            "xml_bytes": self._timing_xml_bytes if self._timing_xml_bytes is not None else "-",
+            "groups": self._resp_groups if self._resp_groups is not None else "-",
+        }
+        print("[timing] " + " ".join(f"{k}={v}" for k, v in fields.items()), flush=True)
+
+    def _handle_post(self, path: str):
         try:
             payload = self._read_json_body()
         except InputValidationError as exc:
@@ -617,6 +735,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
         except InputValidationError as exc:
             self._send_json(400, {"error": str(exc)})
             return
+        self._timing_xml_bytes = len(xml_text.encode("utf-8"))
 
         try:
             if path == "/api/workbench":
@@ -700,6 +819,10 @@ if __name__ == "__main__":
             pass
 
     print(f"PoB2 Live Engine & AutoConfig Worker listening on 0.0.0.0:{PORT} (commit {POB2_COMMIT[:7]})", flush=True)
+    if WARMUP:
+        # Start after the socket is bound so Render's port scan and /health answer immediately; a user
+        # request that lands mid-warmup queues on RUNTIME_LOCK, and its own timeout starts after.
+        threading.Thread(target=warm_daemon, name="warmup", daemon=True).start()
     try:
         server.serve_forever()
     finally:
