@@ -225,30 +225,37 @@
     return serverTimeouts.get(ep) || HTTP_TIMEOUT_MS;
   }
 
-  function warmUp(endpointOverride) {
+  // GET /health to wake the worker (Render free sleeps after 15 min idle) and learn its state. Resolves with
+  // { ok, status, health } and never rejects. A successful answer is reused for WARMUP_TTL_MS, or for
+  // options.maxAgeMs when the caller needs fresher daemon state; a failed one is not cached.
+  function warmUp(endpointOverride, options = {}) {
     const cfg = getConfig();
     const ep = endpointOverride !== undefined ? String(endpointOverride).trim().replace(/\/+$/, '') : (cfg.endpoint || HOSTED_RENDER_ENDPOINT);
-    if (!ep) return Promise.resolve({ ok: true, skipped: true });
+    if (!ep) return Promise.resolve({ ok: true, skipped: true, health: null });
     const now = Date.now();
+    const maxAge = Number.isFinite(options.maxAgeMs) ? options.maxAgeMs : WARMUP_TTL_MS;
     const existing = warmupState.get(ep);
     if (existing) {
       if (existing.promise) return existing.promise;
-      if (now - existing.at < WARMUP_TTL_MS) return Promise.resolve({ ok: true, cached: true });
+      if (now - existing.at < maxAge) return Promise.resolve({ ...existing.result, cached: true });
     }
     const promise = fetchWithTimeout(`${ep}/health`, {
       method: 'GET',
       headers: tokenFor(ep, cfg) ? { Authorization: `Bearer ${tokenFor(ep, cfg)}` } : {},
-    }, 65000)
+    }, options.timeoutMs || 65000)
       .then(async (res) => {
-        if (res.ok) rememberServerTimeouts(ep, await res.json().catch(() => null));
-        return { ok: res.ok, status: res.status };
+        const health = res.ok ? await res.json().catch(() => null) : null;
+        if (health) rememberServerTimeouts(ep, health);
+        return { ok: res.ok, status: res.status, health };
       })
-      .catch((err) => ({ ok: false, error: err && err.message ? err.message : String(err) }))
-      .finally(() => {
+      .catch((err) => ({ ok: false, error: err && err.message ? err.message : String(err), health: null }))
+      .then((result) => {
         const entry = warmupState.get(ep);
         if (entry && entry.promise === promise) {
-          warmupState.set(ep, { at: Date.now(), promise: null });
+          if (result.ok) warmupState.set(ep, { at: Date.now(), promise: null, result });
+          else warmupState.delete(ep);
         }
+        return result;
       });
     warmupState.set(ep, { at: now, promise });
     return promise;

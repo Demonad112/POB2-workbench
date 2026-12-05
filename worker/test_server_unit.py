@@ -333,6 +333,25 @@ class TestWarmup(unittest.TestCase):
         self.assertFalse(server.warm_daemon(d))
         self.assertFalse(server.warm_daemon(d, xml_path="/nonexistent/warmup.xml"))
 
+    def test_warmup_reports_its_state_for_health(self):
+        d = server.LuaJitDaemon("/tmp/d", "/tmp/driver.lua")
+        seen = []
+        d.boot = lambda: seen.append(server.warmup_snapshot()["state"])
+        d._send_locked = lambda req_obj: seen.append(server.warmup_snapshot()["state"]) or {"groups": []}
+        self.assertTrue(server.warm_daemon(d))
+        self.assertEqual(seen, ["booting", "running"])
+        snap = server.warmup_snapshot()
+        self.assertEqual(snap["state"], "ok")
+        self.assertIsInstance(snap["ms"], int)
+        self.assertIsInstance(snap["boot_ms"], int)
+
+        d.boot = lambda: setattr(d, "waiting", 1)
+        self.assertTrue(server.warm_daemon(d))
+        self.assertEqual(server.warmup_snapshot()["state"], "skipped")
+
+        self.assertFalse(server.warm_daemon(d, xml_path="/nonexistent/warmup.xml"))
+        self.assertEqual(server.warmup_snapshot()["state"], "failed")
+
     def test_warmup_fixture_matches_frontend_sample(self):
         """worker/ is the Docker build context, so the sample is copied in; keep the copy in sync."""
         import re
@@ -368,6 +387,21 @@ class TestInputLimits(unittest.TestCase):
                 server.validate_what_if_mods(bad)
 
 
+class TestRecentTimings(unittest.TestCase):
+    def test_medians_split_cold_and_warm_and_skip_failures(self):
+        r = server.RecentTimings(size=4)
+        self.assertEqual(r.summary(), {"n": 0, "warm_ms_median": None, "cold_ms_median": None})
+        r.record("/api/calc", 40000, "cold", 200)
+        r.record("/api/calc", 2000, "warm", 200)
+        r.record("/api/calc", 4000, "cache", 200)
+        r.record("/api/calc", 90000, "cold", 504)   # failed: not a timing the page should promise
+        r.record("/api/calc", 10, "-", 400)         # rejected before the daemon: no state
+        self.assertEqual(r.summary(), {"n": 3, "warm_ms_median": 3000, "cold_ms_median": 40000})
+        for ms in (1000, 1000, 1000, 1000):          # the window keeps only the last `size` runs
+            r.record("/api/calc", ms, "warm", 200)
+        self.assertEqual(r.summary(), {"n": 4, "warm_ms_median": 1000, "cold_ms_median": None})
+
+
 class TestHttpEndpoints(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -397,6 +431,22 @@ class TestHttpEndpoints(unittest.TestCase):
         self.assertFalse([k for k in data if k.startswith("workbench_daemon") or k == "workbench_pob2_commit"])
         self.assertEqual(data["timeouts"], {"lock": server.LOCK_TIMEOUT, "boot": server.BOOT_TIMEOUT,
                                             "calc": server.CALC_TIMEOUT})
+        self.assertIn(data["warmup"]["state"], ("disabled", "pending", "booting", "running", "ok", "skipped", "failed"))
+        self.assertEqual(set(data["recent"]), {"n", "warm_ms_median", "cold_ms_median"})
+
+    def test_health_checks_are_not_access_logged(self):
+        import contextlib, io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            with urllib.request.urlopen(self._url("/health"), timeout=5) as resp:
+                resp.read()
+            with self.assertRaises(urllib.error.HTTPError):
+                urllib.request.urlopen(self._url("/nope"), timeout=5)
+            deadline = time.monotonic() + 2
+            while "/nope" not in out.getvalue() and time.monotonic() < deadline:
+                time.sleep(0.01)
+        self.assertNotIn("/health", out.getvalue())
+        self.assertIn('"GET /nope HTTP/1.1" 404', out.getvalue())
 
     def test_unknown_route_returns_404(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:

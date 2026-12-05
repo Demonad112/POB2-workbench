@@ -17,13 +17,14 @@ Endpoints:
 """
 
 import base64
-from collections import OrderedDict
+from collections import OrderedDict, deque
 import hashlib
 import json
 import os
 import re
 import select
 import signal
+import statistics
 import subprocess
 import tempfile
 import threading
@@ -55,6 +56,50 @@ WARMUP = os.environ.get("WARMUP", "1").strip() != "0"
 
 BASE64_RE = re.compile(r"^[A-Za-z0-9_\-+/=]+$")
 SERVER_START_TIME = time.monotonic()
+
+# Boot warmup progress, reported by /health so the page can say "starting PoB" instead of guessing.
+# state: disabled | pending | booting | running | ok | skipped | failed
+WARMUP_STATE = {"state": "pending" if WARMUP else "disabled", "ms": None, "boot_ms": None}
+WARMUP_STATE_LOCK = threading.Lock()
+
+
+def set_warmup_state(**kv):
+    with WARMUP_STATE_LOCK:
+        WARMUP_STATE.update(kv)
+
+
+def warmup_snapshot() -> dict:
+    with WARMUP_STATE_LOCK:
+        return dict(WARMUP_STATE)
+
+
+class RecentTimings:
+    """Wall times of the last N successful POSTs, split cold vs warm. /health reports medians so the page's wait
+    estimate comes from this host's real recent runs instead of a hardcoded figure."""
+
+    def __init__(self, size: int = 20):
+        self._items = deque(maxlen=size)
+        self._lock = threading.Lock()
+
+    def record(self, path: str, ms: int, state: str, status) -> None:
+        if not isinstance(status, int) or not 200 <= status < 300 or state not in ("cold", "warm", "cache"):
+            return
+        with self._lock:
+            self._items.append((path, int(ms), state == "cold"))
+
+    def summary(self) -> dict:
+        with self._lock:
+            items = list(self._items)
+        warm = [ms for _, ms, cold in items if not cold]
+        cold = [ms for _, ms, cold in items if cold]
+        return {
+            "n": len(items),
+            "warm_ms_median": int(statistics.median(warm)) if warm else None,
+            "cold_ms_median": int(statistics.median(cold)) if cold else None,
+        }
+
+
+RECENT_TIMINGS = RecentTimings()
 
 
 class WorkerBusy(RuntimeError):
@@ -439,14 +484,17 @@ def warm_daemon(daemon=None, xml_path: str = WARMUP_XML_PATH) -> bool:
     daemon as before."""
     daemon = daemon or DAEMON
     t0 = time.monotonic()
+    set_warmup_state(state="booting", ms=None, boot_ms=None)
     try:
         with open(xml_path, "r", encoding="utf-8") as f:
             xml_text = validate_pob2_xml(f.read())
         daemon.boot()
         boot_ms = int((time.monotonic() - t0) * 1000)
         if daemon.waiting or DAEMON.waiting:
+            set_warmup_state(state="skipped", ms=boot_ms, boot_ms=boot_ms)
             print(f"[warmup] booted ms={boot_ms}; job skipped, a request is queued", flush=True)
             return True
+        set_warmup_state(state="running", boot_ms=boot_ms)
         daemon.request("autoconfig_apply", xml_text, extra={
             "profile": "sustained_boss",
             "locks": {},
@@ -454,9 +502,13 @@ def warm_daemon(daemon=None, xml_path: str = WARMUP_XML_PATH) -> bool:
             "apply_all_profiles": False,
         })
     except Exception as exc:  # noqa: BLE001 - a failed warmup must never take the worker down
-        print(f"[warmup] failed after {int((time.monotonic() - t0) * 1000)}ms: {type(exc).__name__}: {exc}", flush=True)
+        ms = int((time.monotonic() - t0) * 1000)
+        set_warmup_state(state="failed", ms=ms)
+        print(f"[warmup] failed after {ms}ms: {type(exc).__name__}: {exc}", flush=True)
         return False
-    print(f"[warmup] ok ms={int((time.monotonic() - t0) * 1000)} boot_ms={boot_ms}", flush=True)
+    ms = int((time.monotonic() - t0) * 1000)
+    set_warmup_state(state="ok", ms=ms)
+    print(f"[warmup] ok ms={ms} boot_ms={boot_ms}", flush=True)
     return True
 
 
@@ -580,6 +632,18 @@ class WorkerHandler(BaseHTTPRequestHandler):
         # Structured minimal server logs
         print(f"[worker] {self.address_string()} - {format % args}", flush=True)
 
+    def log_request(self, code="-", size="-"):
+        # Render's health checker polls /health every few seconds; logging each 2xx buried the [timing] lines.
+        # Failed health checks and every other request are still logged.
+        try:
+            status = int(getattr(code, "value", code))
+        except (TypeError, ValueError):
+            status = 0
+        path = (self.path or "").split("?", 1)[0].rstrip("/")
+        if self.command in ("GET", "HEAD") and path == "/health" and 200 <= status < 300:
+            return
+        super().log_request(code, size)
+
     def _send_cors_headers(self):
         self.send_header("Access-Control-Allow-Origin", ALLOWED_ORIGIN)
         self.send_header("Access-Control-Allow-Methods", "GET, POST, HEAD, OPTIONS")
@@ -647,6 +711,9 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 "cache_hits": DAEMON.cache_hits,
                 "cache_misses": DAEMON.cache_misses,
                 "uptime_sec": int(time.monotonic() - SERVER_START_TIME),
+                # Boot warmup progress and recent POST wall-time medians (ms), for the page's phase and wait copy.
+                "warmup": warmup_snapshot(),
+                "recent": RECENT_TIMINGS.summary(),
                 # Seconds. A client's request timeout should exceed lock + boot + calc, or it gives up on a job the
                 # worker is still running (see js/live-engine.js requestTimeoutFor).
                 "timeouts": {"lock": LOCK_TIMEOUT, "boot": BOOT_TIMEOUT, "calc": CALC_TIMEOUT},
@@ -718,6 +785,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
         # Per-phase Lua CPU ms (apply only). A cache hit returns the stored result's timings, so skip them there.
         if self._resp_lua_timings and state != "cache":
             fields["lua_ms"] = format_lua_timings(self._resp_lua_timings)
+        RECENT_TIMINGS.record(path, fields["ms"], state, self._resp_status)
         print("[timing] " + " ".join(f"{k}={v}" for k, v in fields.items()), flush=True)
 
     def _handle_post(self, path: str):
