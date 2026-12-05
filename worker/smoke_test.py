@@ -14,6 +14,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ET
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -101,6 +102,11 @@ def check_sample(base, name, xml):
     check(groups, f"{name} /api/calc returned no groups: {dump(data)}")
     check(stats, f"{name} /api/calc returned no stats: {dump(data)}")
     check(any((g.get("total_dps") or 0) > 0 for g in groups), f"{name}: no group has DPS: {groups}")
+    keys = ("HeavyStun", "Freeze", "Electrocute", "Pin")
+    check(all(isinstance(g.get("stun_ailment"), dict) and all(isinstance(g["stun_ailment"].get(k), (int, float)) for k in keys)
+              for g in groups), f"{name}: every group row needs a numeric stun_ailment block: {groups[:1]}")
+    check(all(isinstance(data.get("enemy_poise", {}).get(k), (int, float)) and data["enemy_poise"][k] > 0 for k in keys),
+          f"{name}: enemy_poise missing or not positive: {data.get('enemy_poise')}")
     print(f"{name} /api/calc ok: {len(groups)} groups, {len(stats)} stats, "
           f"top skill {max(groups, key=lambda g: g.get('total_dps') or 0).get('skill')}")
 
@@ -112,16 +118,19 @@ def check_sample(base, name, xml):
     check(data.get("defences_live"), f"{name} scenario calc returned no stats: {dump(data)}")
     print(f"{name} /api/calc scenario ok: {data['overrides_applied']}")
 
-    # Workbench review runs on the separately pinned workbench PoB2 tree. Both samples are a
-    # Monk/Invoker; asserting the resolved class catches a Spec that loads as the wrong class.
+    # Workbench review: the resolved class/ascendancy must equal what the build XML itself declares
+    # (<Build className ascendClassName>), which catches a Spec that loads as the wrong class for any build.
+    declared = ET.fromstring(xml).find("Build")
+    expected = (declared.get("className"), declared.get("ascendClassName"))
     data = post(base, "/api/workbench", {"xml": xml, "operation": "review"})
     baseline = data.get("baseline") or {}
     context = baseline.get("context") or {}
     check(baseline.get("stats"), f"{name} review returned no baseline stats: {dump(data)}")
     check(data.get("groups"), f"{name} review returned no groups: {dump(data)}")
     check(data.get("contract_version") == 1, f"{name}: unexpected contract_version {data.get('contract_version')}")
-    check((context.get("class_name"), context.get("ascendancy_name")) == ("Monk", "Invoker"),
-          f"{name} resolved to {context.get('class_name')}/{context.get('ascendancy_name')}, expected Monk/Invoker")
+    check(all(expected), f"{name}: build XML declares no class/ascendancy: {expected}")
+    check((context.get("class_name"), context.get("ascendancy_name")) == expected,
+          f"{name} resolved to {context.get('class_name')}/{context.get('ascendancy_name')}, XML declares {expected}")
     print(f"{name} /api/workbench review ok: {context.get('class_name')}/{context.get('ascendancy_name')}, "
           f"main skill {baseline.get('main_skill')}, {len(data['groups'])} groups")
 
