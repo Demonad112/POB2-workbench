@@ -563,3 +563,165 @@ test('Ranking check explains Lua vs WASM top picks, and the AutoConfig plan runs
     await app.close();
   }
 });
+
+// ---- Batch 11: the four WASM ops behind the Stat Weights, Passive Heatmap, Item Tester and Upgrade cards.
+// Corpus monk (monk-configured, decoded from fixtures/corpus/monk-configured.code.txt). Each test runs the
+// op between two plain calcs of the same XML: the worker keeps the build loaded, so any state an op leaves
+// behind (customMods, boss config, swapped item or nodes) changes the second calc.
+const fs = require('node:fs');
+
+const MONK_XML = fs.readFileSync(path.join(REPO_ROOT, 'tests', 'fixtures', 'autoconfig', 'monk-configured.xml'), 'utf8');
+const OP_TIMEOUT_MS = CALC_TIMEOUT_MS * 2;
+
+// Runs `op(E, monkXml, ...args)` in the page between two baseline calcs; returns { base, result, again }.
+function aroundOp(op, ...args) {
+  return page.evaluate(
+    async ({ src, xml, args }) => {
+      // eslint-disable-next-line no-new-func
+      const run = new Function(`return (${src})`)();
+      const E = window.PoB2LiveEngine;
+      const base = await E.runLiveCalculation(xml, {});
+      const result = await run(E, xml, ...args);
+      const again = await E.runLiveCalculation(xml, {});
+      return { base, result, again };
+    },
+    { src: op.toString(), xml: MONK_XML, args },
+  );
+}
+
+function assertRestored({ base, again }) {
+  assert.ok(base.groups.length > 0 && base.defences_live.TotalEHP > 0, 'baseline calc must produce groups and EHP');
+  assert.deepEqual(again.defences_live, base.defences_live, 'defences changed after the op');
+  assert.deepEqual(
+    again.groups.map((g) => [g.skill, g.total_dps]),
+    base.groups.map((g) => [g.skill, g.total_dps]),
+    'group DPS changed after the op',
+  );
+}
+
+// Every number anywhere in the value is finite (guards NaN/Infinity and a string or null where a number belongs).
+function assertNumbersFinite(value, where = 'result') {
+  if (typeof value === 'number') assert.ok(Number.isFinite(value), `${where} is not finite: ${value}`);
+  else if (Array.isArray(value)) value.forEach((v, i) => assertNumbersFinite(v, `${where}[${i}]`));
+  else if (value && typeof value === 'object') Object.entries(value).forEach(([k, v]) => assertNumbersFinite(v, `${where}.${k}`));
+}
+
+function assertItemEvaluation(ev, slot) {
+  for (const key of ['item_name', 'item_base', 'item_rarity', 'target_slot', 'replaced_item']) {
+    assert.equal(typeof ev[key], 'string', `${key} should be a string: ${JSON.stringify(ev)}`);
+  }
+  assert.equal(ev.target_slot, slot);
+  for (const key of ['base_dps', 'new_dps', 'dps_delta_pct', 'dps_delta_flat', 'base_ehp', 'new_ehp', 'ehp_delta_pct', 'ehp_delta_flat', 'life_delta', 'es_delta']) {
+    assert.equal(typeof ev[key], 'number', `${key} should be a number`);
+  }
+  assert.ok(ev.base_dps > 0 && ev.base_ehp > 0, 'monk has DPS and EHP');
+  // Deltas are new minus base (each printed to 2 decimals).
+  assert.ok(Math.abs((ev.new_dps - ev.base_dps) - ev.dps_delta_flat) < 0.05, `dps flat delta mismatch: ${JSON.stringify(ev)}`);
+  assert.ok(Math.abs((ev.new_ehp - ev.base_ehp) - ev.ehp_delta_flat) < 0.05, `ehp flat delta mismatch: ${JSON.stringify(ev)}`);
+  assert.deepEqual(Object.keys(ev.resists), ['fire', 'cold', 'lightning', 'chaos']);
+  for (const r of Object.values(ev.resists)) assert.ok(Math.abs((r.new - r.base) - r.delta) <= 1, `resist delta mismatch: ${JSON.stringify(r)}`);
+  assert.deepEqual(Object.keys(ev.attributes), ['str', 'dex', 'int']);
+  assert.ok(Array.isArray(ev.warnings) && ev.warnings.every((w) => typeof w === 'string'));
+  assert.ok(Array.isArray(ev.equipped_slots) && ev.equipped_slots.length > 0);
+  assertNumbersFinite(ev, 'evaluation');
+}
+
+const STAT_WEIGHT_IDS = [
+  'gem_lvl', 'inc_dmg', 'speed', 'crit_dmg', 'crit_chance', 'flat_phys', 'flat_light', 'pen',
+  'life', 'es', 'evasion', 'chaos_res',
+];
+
+test('stat_weights returns the 12 probes in order and restores the build', { timeout: OP_TIMEOUT_MS }, async () => {
+  const out = await aroundOp(async (E, xml) => ({
+    plain: await E.runStatWeights(xml),
+    pinnacle: await E.runStatWeights(xml, { pinnacleBoss: true }),
+  }));
+  assertRestored(out);
+  for (const [name, sw] of Object.entries(out.result)) {
+    assert.equal(typeof sw.skill, 'string', `${name}: skill`);
+    assert.equal(sw.pinnacle_boss, name === 'pinnacle');
+    assert.ok(sw.base_dps > 0 && sw.base_ehp > 0, `${name}: baseline DPS/EHP ${sw.base_dps}/${sw.base_ehp}`);
+    // Documented order: the probe table, offence first and then defence.
+    assert.deepEqual(sw.probes.map((p) => p.id), STAT_WEIGHT_IDS, `${name}: probe order`);
+    assert.deepEqual(sw.probes.map((p) => p.category), [...Array(8).fill('offense'), ...Array(4).fill('defense')]);
+    for (const p of sw.probes) {
+      assert.ok(p.short && p.mod, `${name}/${p.id}: labels`);
+      for (const k of ['dps_delta_pct', 'dps_delta_flat', 'ehp_delta_pct', 'ehp_delta_flat']) {
+        assert.equal(typeof p[k], 'number', `${name}/${p.id}.${k}`);
+      }
+    }
+    assertNumbersFinite(sw, name);
+    // Direction sanity: +Life never lowers EHP and +50% increased Damage never lowers DPS.
+    assert.ok(sw.probes.find((p) => p.id === 'life').ehp_delta_pct > 0, `${name}: +Life should raise EHP`);
+    assert.ok(sw.probes.find((p) => p.id === 'inc_dmg').dps_delta_pct >= 0, `${name}: +50% damage should not lower DPS`);
+  }
+});
+
+test('passive_top_nodes ranks by value per point and restores the build', { timeout: OP_TIMEOUT_MS }, async () => {
+  const out = await aroundOp((E, xml) => E.runPassiveTopNodes(xml));
+  assertRestored(out);
+  const r = out.result;
+  assert.equal(typeof r.skill, 'string');
+  assert.ok(r.allocated_count > 0 && r.evaluated_candidates > 0, JSON.stringify({ a: r.allocated_count, c: r.evaluated_candidates }));
+  assert.ok(r.base_dps > 0 && r.base_ehp > 0);
+  assert.ok(r.top_dps.length <= 5 && r.top_ehp.length <= 5 && r.weakest_leaves.length <= 3, 'list caps are 5 / 5 / 3');
+  assert.ok(r.top_dps.length + r.top_ehp.length > 0, 'expected at least one worthwhile node to suggest');
+
+  const nodeKeys = ['id', 'name', 'node_type', 'cost', 'dps_delta_pct', 'dps_per_point', 'ehp_delta_pct', 'ehp_per_point', 'stats'];
+  for (const n of [...r.top_dps, ...r.top_ehp]) {
+    assert.deepEqual(Object.keys(n), nodeKeys);
+    assert.ok(Number.isInteger(n.cost) && n.cost >= 1 && n.cost <= 5, `cost within maxDist: ${n.cost}`);
+  }
+  // Sort order: value per passive point, highest first (ties broken by the absolute gain); every row is a gain.
+  const descendingBy = (rows, perPt, pct) => rows.every((row, i) => i === 0 || (
+    rows[i - 1][perPt] > row[perPt] || (rows[i - 1][perPt] === row[perPt] && rows[i - 1][pct] >= row[pct])
+  ));
+  assert.ok(descendingBy(r.top_dps, 'dps_per_point', 'dps_delta_pct'), `top_dps order: ${JSON.stringify(r.top_dps.map((n) => n.dps_per_point))}`);
+  assert.ok(descendingBy(r.top_ehp, 'ehp_per_point', 'ehp_delta_pct'), `top_ehp order: ${JSON.stringify(r.top_ehp.map((n) => n.ehp_per_point))}`);
+  assert.ok(r.top_dps.every((n) => n.dps_delta_pct > 0), 'top_dps rows must raise DPS');
+  assert.ok(r.top_ehp.every((n) => n.ehp_delta_pct > 0), 'top_ehp rows must raise EHP');
+  // Weakest leaves: smallest combined |DPS| + |EHP| impact first (values are printed to 2 decimals: one rounding step of slack).
+  const impact = (n) => Math.abs(n.dps_delta_pct) + Math.abs(n.ehp_delta_pct);
+  for (let i = 1; i < r.weakest_leaves.length; i += 1) {
+    assert.ok(impact(r.weakest_leaves[i - 1]) <= impact(r.weakest_leaves[i]) + 0.02, `weakest_leaves order: ${JSON.stringify(r.weakest_leaves)}`);
+  }
+  assertNumbersFinite(r);
+});
+
+test('test_item evaluates a pasted rare on a slot and restores the build', { timeout: OP_TIMEOUT_MS }, async () => {
+  const ring = [
+    'Rarity: RARE', 'Vanguard Loop', 'Prismatic Ring', 'Quality: 20',
+    '+125 to maximum Life', '+38% to Fire Resistance', '+34% to Cold Resistance', '+30 to Dexterity',
+  ].join('\n');
+  const out = await aroundOp(async (E, xml, text) => {
+    const withSlot = await E.runItemTest(xml, text, { slot: 'Ring 1' });
+    let emptyError = null;
+    try {
+      await E.runItemTest(xml, '   ');
+    } catch (err) {
+      emptyError = err.message;
+    }
+    return { withSlot, emptyError };
+  }, ring);
+  assertRestored(out);
+  assertItemEvaluation(out.result.withSlot, 'Ring 1');
+  assert.equal(out.result.withSlot.item_rarity.toUpperCase(), 'RARE');
+  assert.match(out.result.emptyError || '', /Paste a PoE2 item tooltip/);
+});
+
+test('suggest_upgrade builds a rare for the chosen or weakest slot and restores the build', { timeout: OP_TIMEOUT_MS }, async () => {
+  const out = await aroundOp(async (E, xml) => ({
+    ring: await E.runSuggestUpgrade(xml, { slot: 'Ring 1' }),
+    auto: await E.runSuggestUpgrade(xml),
+  }));
+  assertRestored(out);
+  assert.equal(out.result.ring.target_slot, 'Ring 1');
+  assert.match(out.result.ring.reason, /^Targeted Ring 1/);
+  assert.match(out.result.auto.reason, /^Auto-selected .+ as your weakest rare slot/);
+  for (const [name, up] of Object.entries(out.result)) {
+    assert.match(up.suggested_item_text, /^Rarity: RARE\n.+\n.+\nQuality: 20\n/, `${name}: suggested item text`);
+    assert.equal(up.suggested_item_text.split('\n').length, 10, `${name}: 4 header lines + 6 mods`);
+    assertItemEvaluation(up.evaluation, up.target_slot);
+    assertNumbersFinite(up, name);
+  }
+});
