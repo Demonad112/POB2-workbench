@@ -164,10 +164,8 @@
     </details>`;
   }
 
-  function equivalent(a, b) {
-    if (typeof a !== 'number' || typeof b !== 'number') return a === b && ['inf', '-inf'].includes(a);
-    return Math.abs(a - b) <= Math.max(0.1, Math.max(Math.abs(a), Math.abs(b)) * 0.0001);
-  }
+  // inf == inf, 0.1 abs / 0.01% rel tolerance; see js/parity-compare.js.
+  const equivalent = global.PoB2ParityCompare.equivalent;
 
   function sameContext(a, b) {
     return Boolean(a && b && contextKeys.every((key) => a[key] != null && a[key] === b[key])

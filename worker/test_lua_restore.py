@@ -29,12 +29,10 @@ WORKER_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, WORKER_DIR)
 
 POB2_DIR = os.environ.get("POB2_DIR", "/opt/PathOfBuilding-PoE2")
-WORKBENCH_POB2_DIR = os.environ.get("WORKBENCH_POB2_DIR", POB2_DIR)
 READY = (
     os.environ.get("POB2_FAULT_INJECTION") == "1"
     and shutil.which("luajit")
     and os.path.isdir(os.path.join(POB2_DIR, "src"))
-    and os.path.isdir(os.path.join(WORKBENCH_POB2_DIR, "src"))
 )
 
 # Headline numbers the UI shows: damage, EHP, max hits, resists, pools.
@@ -62,7 +60,6 @@ class LuaStateRestoreTest(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.server.DAEMON.shutdown()
-        cls.server.WORKBENCH_DAEMON.shutdown()
 
     def send(self, daemon, op, fault=None, **fields):
         """One daemon request with an optional armed fault. Raises RuntimeError on a daemon-reported error."""
@@ -82,7 +79,7 @@ class LuaStateRestoreTest(unittest.TestCase):
             return daemon._send_locked(req)
 
     def compare(self, candidates, fault=None):
-        return self.send(self.server.WORKBENCH_DAEMON, "workbench", fault, operation="compare",
+        return self.send(self.server.DAEMON, "workbench", fault, operation="compare",
                          profiles={"mapping": {}, "boss": {}}, candidates=candidates)
 
     def test_workbench_compare_undoes_swap_when_trial_throws(self):
@@ -129,7 +126,6 @@ class LuaStateRestoreTest(unittest.TestCase):
     def test_fault_field_is_inert_without_env(self):
         daemon = self.server.LuaJitDaemon(POB2_DIR, self.server.LUA_DRIVER, runtime_lock=self.server.RUNTIME_LOCK)
         self.server.DAEMON.shutdown()
-        self.server.WORKBENCH_DAEMON.shutdown()
         saved = os.environ.pop("POB2_FAULT_INJECTION")
         try:
             result = self.send(daemon, "autoconfig_inspect", fault={"point": "autoconfig_probe", "at": 1})

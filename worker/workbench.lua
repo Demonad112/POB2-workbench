@@ -517,7 +517,7 @@ local function gearTarget(slotName)
   local slot = build.itemsTab.slots[slotName]
   local equipped = slot and build.itemsTab.items[slot.selItemId]
   if not equipped or equipped.rarity ~= "RARE" or equipped.corrupted or equipped.mirrored or equipped.sanctified then return nil end
-  local item = new("Item", equipped.raw)
+  local item = new("Item"):Item(equipped.raw)
   local improved = false
   local ranges = item.itemLevel and not item.catalyst and affixRanges(item) or {}
   for _, line in ipairs(item.explicitModLines or {}) do
@@ -541,7 +541,7 @@ local function applyItem(edit)
   local raw = edit.raw
   if edit.target then raw = gearTarget(edit.slot) end
   if not raw then error("This slot has no eligible ranged rare modifiers for an upgrade target.") end
-  local item = new("Item", raw)
+  local item = new("Item"):Item(raw)
   local tab = build.itemsTab
   local slot = tab.slots[edit.slot]
   if not slot or slot.nodeId or not slot:IsShown() or not item.base or not tab:IsItemValidForSlot(item, edit.slot) then

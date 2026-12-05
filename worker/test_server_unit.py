@@ -361,8 +361,9 @@ class TestHttpEndpoints(unittest.TestCase):
         self.assertIn("cache_hits", data)
         self.assertIn("cache_misses", data)
         self.assertIn("uptime_sec", data)
-        self.assertIn("workbench_daemon_alive", data)
-        self.assertIn("workbench_daemon_restarts", data)
+        # One pin, one daemon (ADR-0001): no second workbench tree is reported.
+        self.assertEqual(data["pob2_commit"], server.POB2_COMMIT)
+        self.assertFalse([k for k in data if k.startswith("workbench_daemon") or k == "workbench_pob2_commit"])
         self.assertEqual(data["timeouts"], {"lock": server.LOCK_TIMEOUT, "boot": server.BOOT_TIMEOUT,
                                             "calc": server.CALC_TIMEOUT})
 

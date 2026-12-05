@@ -414,39 +414,15 @@ class LuaJitDaemon:
 
 
 POB2_COMMIT = resolve_pob2_commit(POB2_DIR)
-WORKBENCH_POB2_DIR = os.environ.get("WORKBENCH_POB2_DIR", POB2_DIR)
-WORKBENCH_POB2_COMMIT = (resolve_pob2_commit(WORKBENCH_POB2_DIR, "WORKBENCH_POB2_COMMIT")
-                         if WORKBENCH_POB2_DIR != POB2_DIR else POB2_COMMIT)
 
 RUNTIME_LOCK = threading.RLock()
-DAEMON = None
-WORKBENCH_DAEMON = None
-
-
-def _shutdown_other(target):
-    if target is not None and WORKBENCH_POB2_DIR != POB2_DIR:
-        target.shutdown()
-
-
+# One PoB2 pin, one daemon, for every native op (ADR-0001).
 DAEMON = LuaJitDaemon(
     POB2_DIR,
     LUA_DRIVER,
     BOOT_TIMEOUT,
     CALC_TIMEOUT,
-    on_before_start=lambda: _shutdown_other(WORKBENCH_DAEMON),
     runtime_lock=RUNTIME_LOCK,
-)
-WORKBENCH_DAEMON = (
-    DAEMON
-    if WORKBENCH_POB2_DIR == POB2_DIR
-    else LuaJitDaemon(
-        WORKBENCH_POB2_DIR,
-        LUA_DRIVER,
-        BOOT_TIMEOUT,
-        CALC_TIMEOUT,
-        on_before_start=lambda: _shutdown_other(DAEMON),
-        runtime_lock=RUNTIME_LOCK,
-    )
 )
 
 
@@ -468,7 +444,7 @@ def warm_daemon(daemon=None, xml_path: str = WARMUP_XML_PATH) -> bool:
             xml_text = validate_pob2_xml(f.read())
         daemon.boot()
         boot_ms = int((time.monotonic() - t0) * 1000)
-        if any(d is not None and d.waiting for d in (daemon, DAEMON, WORKBENCH_DAEMON)):
+        if daemon.waiting or DAEMON.waiting:
             print(f"[warmup] booted ms={boot_ms}; job skipped, a request is queued", flush=True)
             return True
         daemon.request("autoconfig_apply", xml_text, extra={
@@ -498,9 +474,7 @@ def run_pob2_luajit(xml_text: str, what_if_mods: list, options=None) -> dict:
 
 
 def run_workbench(workbench: dict) -> dict:
-    aligned = workbench["operation"] == "parity"
-    revision, directory = (POB2_COMMIT, POB2_DIR) if aligned else (WORKBENCH_POB2_COMMIT, WORKBENCH_POB2_DIR)
-    target_daemon = DAEMON if aligned else WORKBENCH_DAEMON
+    revision, directory, target_daemon = POB2_COMMIT, POB2_DIR, DAEMON
     cache_input = (1, revision, workbench)
     cache_key = hashlib.sha256(
         json.dumps(cache_input, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -668,19 +642,16 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 "pob2_commit_short": POB2_COMMIT[:7] if POB2_COMMIT != "unknown" else "unknown",
                 "pob2_src_present": os.path.isdir(os.path.join(POB2_DIR, "src")),
                 "daemon_alive": DAEMON.is_alive(),
-                "workbench_daemon_alive": WORKBENCH_DAEMON.is_alive(),
                 "daemon_restarts": DAEMON.restarts,
-                "workbench_daemon_restarts": WORKBENCH_DAEMON.restarts,
-                "cached_builds": len(DAEMON.cache) + (0 if WORKBENCH_DAEMON is DAEMON else len(WORKBENCH_DAEMON.cache)),
-                "cache_hits": DAEMON.cache_hits + (0 if WORKBENCH_DAEMON is DAEMON else WORKBENCH_DAEMON.cache_hits),
-                "cache_misses": DAEMON.cache_misses + (0 if WORKBENCH_DAEMON is DAEMON else WORKBENCH_DAEMON.cache_misses),
+                "cached_builds": len(DAEMON.cache),
+                "cache_hits": DAEMON.cache_hits,
+                "cache_misses": DAEMON.cache_misses,
                 "uptime_sec": int(time.monotonic() - SERVER_START_TIME),
                 # Seconds. A client's request timeout should exceed lock + boot + calc, or it gives up on a job the
                 # worker is still running (see js/live-engine.js requestTimeoutFor).
                 "timeouts": {"lock": LOCK_TIMEOUT, "boot": BOOT_TIMEOUT, "calc": CALC_TIMEOUT},
                 "analysis_schema": 2,
                 "workbench_operations": OPERATIONS,
-                "workbench_pob2_commit": WORKBENCH_POB2_COMMIT,
                 "autoconfig_endpoints": [
                     "/autoconfig/inspect",
                     "/autoconfig/plan",
@@ -716,7 +687,6 @@ class WorkerHandler(BaseHTTPRequestHandler):
         self._resp_groups = None
         self._resp_lua_timings = None
         DAEMON.reset_request_stats()
-        WORKBENCH_DAEMON.reset_request_stats()
         try:
             self._handle_post(path)
         finally:
@@ -725,7 +695,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
     def _log_timing(self, path: str, t0: float):
         """One line per POST so prod 504s can be diagnosed from logs: wall time, how long the job
         queued on RUNTIME_LOCK, and whether the daemon was cold (booted for, or first job since boot)."""
-        stats = DAEMON.last_request_stats() or WORKBENCH_DAEMON.last_request_stats()
+        stats = DAEMON.last_request_stats()
         if not stats:
             state = "-"
         elif stats.get("cache_hit"):
@@ -864,5 +834,3 @@ if __name__ == "__main__":
     finally:
         server.server_close()
         DAEMON.shutdown()
-        if WORKBENCH_DAEMON is not DAEMON:
-            WORKBENCH_DAEMON.shutdown()

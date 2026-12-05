@@ -64,6 +64,9 @@ FIXTURES_DIR = os.environ.get(
     "AUTOCONFIG_FIXTURES_DIR",
     os.path.abspath(os.path.join(REPO_ROOT, "..", "..", "fixtures")),
 )
+# In-repo fallback: tests/fixtures/autoconfig/monk-configured.xml, decoded from disco-pob-calc's corpus build
+# monk-configured. The original ppr8rsQTaioJ.xml was never committed; see tests/fixtures/README.md.
+REPO_FIXTURES_DIR = os.path.join(REPO_ROOT, "tests", "fixtures", "autoconfig")
 DISCO_CORPUS_DIR = os.environ.get(
     "DISCO_CORPUS_DIR",
     os.path.abspath(os.path.join(REPO_ROOT, "..", "disco-pob-calc", "fixtures", "corpus")),
@@ -74,9 +77,10 @@ class TestPoB2AutoConfig(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         # Fixtures and a PoB2 source tree live outside the repo; skip (not error) without them.
-        ppr_xml_path = locate_fixture([os.path.join(FIXTURES_DIR, "ppr8rsQTaioJ.xml")])
+        ppr_xml_path = locate_fixture([os.path.join(FIXTURES_DIR, "ppr8rsQTaioJ.xml"),
+                                       os.path.join(REPO_FIXTURES_DIR, "monk-configured.xml")])
         if not ppr_xml_path:
-            raise unittest.SkipTest(f"Primary fixture ppr8rsQTaioJ.xml not found in {FIXTURES_DIR}")
+            raise unittest.SkipTest(f"Primary fixture not found in {FIXTURES_DIR} or {REPO_FIXTURES_DIR}")
         if not os.path.isdir(os.path.join(POB2_DIR, "src")):
             raise unittest.SkipTest(f"PoB2 source tree not found at {POB2_DIR}")
         with open(ppr_xml_path, "r", encoding="utf-8") as f:

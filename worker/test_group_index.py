@@ -60,7 +60,6 @@ class GroupIndexTest(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.server.DAEMON.shutdown()
-        cls.server.WORKBENCH_DAEMON.shutdown()
 
     def check_rows(self, name, xml_text, rows):
         decoder = decoder_groups(xml_text)
