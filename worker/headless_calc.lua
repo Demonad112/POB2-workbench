@@ -59,18 +59,31 @@ end
 -- Capture CLI flag BEFORE HeadlessWrapper/Launch.lua mutates global `arg`
 local IS_DAEMON = (arg and arg[1] == "--daemon")
 
--- Boot PathOfBuilding-PoE2 HeadlessWrapper ONCE
-local requestPath = os.getenv("POB2_REQUEST_PATH")
-if requestPath and requestPath ~= "" then
+-- Low-RAM GC tuning (Render free, 512 MB): requests run at pause 130. Boot allocates ~140 MB of long-lived
+-- tables, so a tight pause there mostly re-marks live data: at 0.1 CPU that was ~20% of daemon boot. Boot runs
+-- at a looser pause (POB2_BOOT_GC_PAUSE), then one full collect, then the request setting.
+local REQUEST_GC_PAUSE = 130
+local BOOT_GC_PAUSE = tonumber(os.getenv("POB2_BOOT_GC_PAUSE") or "") or 200
+
+local function bootHeadlessPoB()
   local gc = collectgarbage
+  local cap = BOOT_GC_PAUSE
   collectgarbage = function(action, value)
-    if action == "setpause" then return gc(action, math.min(value, 130)) end
+    if action == "setpause" then return gc(action, math.min(value, cap)) end
     return gc(action, value)
   end
-  gc("setpause", 130)
+  gc("setpause", BOOT_GC_PAUSE)
   gc("setstepmul", 250)
   dofile("HeadlessWrapper.lua")
   collectgarbage = gc
+  gc("collect")
+  gc("setpause", REQUEST_GC_PAUSE)
+end
+
+-- Boot PathOfBuilding-PoE2 HeadlessWrapper ONCE
+local requestPath = os.getenv("POB2_REQUEST_PATH")
+if requestPath and requestPath ~= "" then
+  bootHeadlessPoB()
   assert(build, "Headless PoB did not initialize")
   local zlib = require("zlib")
   function Inflate(bytes)
@@ -90,17 +103,7 @@ if requestPath and requestPath ~= "" then
   return
 end
 
-do
-  local gc = collectgarbage
-  collectgarbage = function(action, value)
-    if action == "setpause" then return gc(action, math.min(value, 130)) end
-    return gc(action, value)
-  end
-  gc("setpause", 130)
-  gc("setstepmul", 250)
-  dofile("HeadlessWrapper.lua")
-  collectgarbage = gc
-end
+bootHeadlessPoB()
 
 local zlib = require("zlib")
 if not Inflate then
