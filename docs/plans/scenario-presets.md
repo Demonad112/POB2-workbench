@@ -21,6 +21,8 @@ Specification for the "Go deeper" scenario presets: they replace the Advanced-on
 | `Pinnacle85` | Pinnacle boss, level 85 | `enemyIsBoss: Pinnacle`, `enemyLevel: 85` | no |
 | `Unresisted` | Unresisted enemy (0% resists) | `enemyIsBoss: Pinnacle`, `enemyFire/Cold/LightningResist: 0` | no |
 | `CappedRes` | Heavily resistant boss (75% resists) | `enemyIsBoss: Pinnacle`, `enemyFire/Cold/LightningResist: 75` | no |
+| `HeavyStunned` | Burst window: enemy Heavy Stunned | `conditionEnemyHeavyStunned: true` | yes |
+| `ShockOff` | Burst window ends: Shock falls off | `conditionEnemyShocked: false` | yes |
 
 The existing free "Enemy level" number input stays; when filled it overrides the preset's own `enemyLevel`. Types check against `validateOverrides`: `enemyIsBoss` is a `list` (value matched exactly), `enemyLevel` is `count`, the resist keys are `countAllowZero`; all accepted. Chaos resistance is left alone on purpose: the presets are about the three elements PoB's boss tiers scale.
 
@@ -34,6 +36,10 @@ Shown under the select when a preset is chosen (the same text lives in `PRESETS[
 - **Pinnacle boss, level 85:** A Pinnacle boss at the maximum enemy level (85). It is harder to evade and hits harder than the level the game assumes for your character.
 - **Unresisted enemy:** A Pinnacle boss with its resistances stripped to 0%. Shows how much of your damage the boss's resistances are eating; fire, cold and lightning builds gain the most.
 - **Heavily resistant boss:** A Pinnacle boss pushed to the resistance cap. Shows how well your damage holds up when the target soaks up your element; penetration matters here.
+- **Burst window: enemy Heavy Stunned:** Your damage while the enemy is Heavy Stunned (PoB also counts it as Stunned and Immobilised). Only builds with a bonus against Heavy Stunned enemies gain anything, such as always critting, lucky hits or hits that can't be evaded. Without one, your numbers stay the same.
+- **Burst window ends: Shock falls off:** Your damage once the enemy is no longer Shocked: the extra damage it takes from Shock and your 'against Shocked enemies' bonuses stop counting. Nothing changes if your build never assumed Shock, or if something in it always shocks.
+
+The two burst-window presets are PoB `check` options (W1, `docs/plans/encounter-widening-decisions.md`). Sources: `ConfigOptions.lua:1708-1712,1852-1855`; Heavy Stun payoffs `ModParser.lua:2107,3846,4320,5887`; guaranteed Shock `CalcPerform.lua:1329,3337`. No measured effect is claimed: a build without a payoff shows "no change", and the result line then adds "Nothing in your build reacts to this, or your saved config already assumes it."
 
 The result line reuses the preset's words ("Against a Pinnacle boss: −12.0% DPS."); a manual level appends "at enemy level N".
 
