@@ -14,7 +14,10 @@
 
   // Scenario presets (docs/plans/scenario-presets.md). Native PoB config keys only (D14/D21); ids of the first four equal
   // their enemyIsBoss value. Every preset can drive the ranking check: workbench_request.overlay accepts enemyIsBoss,
-  // enemyLevel and the four enemy resists (Batch 12).
+  // enemyLevel and the four enemy resists (Batch 12), plus conditionEnemyHeavyStunned/conditionEnemyShocked (W1).
+  // The two "burst window" presets flip PoB enemy-condition checks. They only move numbers for builds with modifiers
+  // that read the condition (Heavy Stun payoffs: ModParser.lua:2107,3846,4320,5887). A guaranteed Shock source keeps
+  // the enemy Shocked whatever the check says (CalcPerform.lua:1329,3337), so the copy states both "nothing changes" cases.
   const ELE = (n) => ({ enemyFireResist: n, enemyColdResist: n, enemyLightningResist: n });
   const PRESETS = [
     { id: '', label: "Build's saved config", overrides: {}, rank: true,
@@ -33,7 +36,15 @@
       copy: "A Pinnacle boss with its resistances stripped to 0%. Shows how much of your damage the boss's resistances are eating; fire, cold and lightning builds gain the most." },
     { id: 'CappedRes', label: 'Heavily resistant boss (75% resists)', overrides: { enemyIsBoss: 'Pinnacle', ...ELE(75) }, rank: true, words: 'against a boss with 75% elemental resistance',
       copy: "A Pinnacle boss pushed to the resistance cap. Shows how well your damage holds up when the target soaks up your element; penetration matters here." },
+    { id: 'HeavyStunned', label: 'Burst window: enemy Heavy Stunned', overrides: { conditionEnemyHeavyStunned: true }, rank: true, words: 'while the enemy is Heavy Stunned',
+      copy: "Your damage while the enemy is Heavy Stunned (PoB also counts it as Stunned and Immobilised). Only builds with a bonus against Heavy Stunned enemies gain anything, such as always critting, lucky hits or hits that can't be evaded. Without one, your numbers stay the same." },
+    { id: 'ShockOff', label: 'Burst window ends: Shock falls off', overrides: { conditionEnemyShocked: false }, rank: true, words: 'once Shock falls off the enemy',
+      copy: "Your damage once the enemy is no longer Shocked: the extra damage it takes from Shock and your 'against Shocked enemies' bonuses stop counting. Nothing changes if your build never assumed Shock, or if something in it always shocks." },
   ];
+  const CONDITION_KEYS = ['conditionEnemyHeavyStunned', 'conditionEnemyShocked'];
+  const CONDITION_WORDS = { conditionEnemyHeavyStunned: { true: 'enemy Heavy Stunned', false: 'enemy not Heavy Stunned' },
+    conditionEnemyShocked: { true: 'enemy Shocked', false: 'enemy not Shocked' } };
+  const hasCondition = (o) => CONDITION_KEYS.some((k) => typeof (o || {})[k] === 'boolean');
   const presetById = (id) => PRESETS.find((p) => p.id === id) || PRESETS[0];
   const presetOptions = (rankOnly) => PRESETS.filter((p) => !rankOnly || p.rank)
     .map((p) => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join('');
@@ -125,6 +136,11 @@
     if (hit && !(overrides.enemyLevel && overrides.enemyLevel !== hit.overrides.enemyLevel)) return hit.words;
     const parts = [];
     if (overrides.enemyIsBoss) parts.push(`against ${BOSS_LABELS[overrides.enemyIsBoss] || overrides.enemyIsBoss}`);
+    CONDITION_KEYS.forEach((k) => {
+      if (typeof overrides[k] !== 'boolean') return;
+      const preset = PRESETS.find((p) => p.words && Object.keys(p.overrides).length === 1 && p.overrides[k] === overrides[k]);
+      parts.push(preset ? preset.words : `with ${CONDITION_WORDS[k][overrides[k]]}`);
+    });
     if (overrides.enemyLevel) parts.push(`at enemy level ${overrides.enemyLevel}`);
     return parts.join(' ');
   }
@@ -135,7 +151,10 @@
     if (p === null) return `In-depth ${card.noun} is ${fmt(deep)}.`;
     const scenario = scenarioWords(overrides);
     if (Math.abs(p) <= PARITY_PCT) {
-      return scenario ? `${capital(scenario)}: no change in ${card.noun} (within 0.1%).` : 'Confirmed within 0.1%.';
+      if (!scenario) return 'Confirmed within 0.1%.';
+      // Burst-window presets: no change is the honest answer for builds without a payoff; say why without inventing one.
+      const why = hasCondition(overrides) ? ' Nothing in your build reacts to this, or your saved config already assumes it.' : '';
+      return `${capital(scenario)}: no change in ${card.noun} (within 0.1%).${why}`;
     }
     if (scenario) return `${capital(scenario)}: ${signedPct(p)} ${card.noun}.`;
     return `The Lua engine differs from the quick estimate by ${signedPct(p)} ${card.noun}.`;
@@ -168,6 +187,7 @@
     if (o.enemyLevel) parts.push(`enemy level ${o.enemyLevel}`);
     const res = ['enemyFireResist', 'enemyColdResist', 'enemyLightningResist', 'enemyChaosResist'].filter((k) => o[k] !== undefined);
     if (res.length) parts.push(`enemy resistances set to ${[...new Set(res.map((k) => o[k]))].join('/')}%`);
+    CONDITION_KEYS.forEach((k) => { if (typeof o[k] === 'boolean') parts.push(CONDITION_WORDS[k][o[k]]); });
     return parts.join(', ');
   }
 
@@ -177,6 +197,9 @@
     const settings = settingsWords(overrides);
     const mover = card.noun === 'EHP' ? biggestMover(quickCalc, deepCalc) : null;
     const moverText = mover ? ` Biggest mover: ${mover.label} ${signedPct(mover.p)}.` : '';
+    if (settings && hasCondition(overrides)) {
+      return `Why: the scenario you picked (${settings}) changes which of your build's enemy-condition modifiers PoB counts.${moverText}`;
+    }
     if (settings) {
       return card.noun === 'EHP'
         ? `Why: the scenario you picked (${settings}) changes what PoB assumes the enemy hits you with.${moverText}`
@@ -793,5 +816,5 @@
     onBuildLoaded, run, offerRankCheck, runRankCheck, runConfigPlan,
     explainRanking, summarisePlan, waitEstimate, _deltaLine: deltaLine, _mainSkillDps: mainSkillDps, whyChanged,
   };
-  if (typeof module !== 'undefined' && module.exports) module.exports = { explainRanking, summarisePlan, PRESETS, waitEstimate, enginePhase, whyChanged, CARDS };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { explainRanking, summarisePlan, PRESETS, waitEstimate, enginePhase, whyChanged, CARDS, scenarioWords, settingsWords, deltaLine };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -596,6 +596,17 @@ class NumericOverlayTest(unittest.TestCase):
             with self.assertRaises(ValueError, msg=bad):
                 workbench_request.validate({"xml": SAMPLE_XML, "operation": "scan", "overlay": bad})
 
+
+class BurstWindowOverlayTest(unittest.TestCase):
+    def test_heavy_stunned_and_shocked_accept_only_booleans(self):
+        for key in ("conditionEnemyHeavyStunned", "conditionEnemyShocked"):
+            for value in (True, False):
+                req = {"xml": SAMPLE_XML, "operation": "scan", "overlay": {key: value}}
+                self.assertEqual(workbench_request.validate(req)["overlay"], {key: value})
+            for bad in ("true", 1, 0, None):
+                with self.assertRaises(ValueError, msg=(key, bad)):
+                    workbench_request.validate({"xml": SAMPLE_XML, "operation": "scan", "overlay": {key: bad}})
+
 if __name__ == "__main__":
     unittest.main()
 

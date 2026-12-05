@@ -7,6 +7,10 @@ PROFILES = ("mapping", "boss")
 BOOLEAN_OPTIONS = {
     "conditionCritRecently", "conditionKilledRecently", "conditionEnemyOnProfaneGround",
     "conditionUsedSkillRecently", "conditionAttackedRecently", "conditionCastSpellRecently", "conditionHitRecently",
+    # "Burst window" presets (docs/plans/encounter-widening-decisions.md, W1). Both are PoB `check` options with no
+    # defaultState/placeholder (ConfigOptions.lua:1708,1852), so ConfigTab.lua:723 makes their default false and
+    # workbench.lua configure accepts true and false.
+    "conditionEnemyHeavyStunned", "conditionEnemyShocked",
 }
 # Numeric enemy settings the Scenario presets use (docs/plans/scenario-presets.md). PoB's ConfigOptions types:
 # enemyLevel is "count", the resists are "countAllowZero"; autoconfig_engine.validateOverrides re-checks them in Lua.
