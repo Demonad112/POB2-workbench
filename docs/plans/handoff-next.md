@@ -12,6 +12,7 @@ Run rules: one branch per PR (`claude/<topic>-<suffix>`), draft PR, CI green bef
 - **Ranking check (Batch 12):** `workbench_request.overlay` accepts `enemyIsBoss`, `enemyLevel` and `enemy{Fire,Cold,Lightning,Chaos}Resist`; all 8 presets in `scenario-presets.md` are `rank: true`.
 - **Go deeper:** wake flow with `/health` first; pre-wake on intent only (Intermediate/Advanced), never at Beginner: the free instance-hours are shared with POE2-Intelligence.
 - **Levels/insights (Batches 4–5, 13):** `js/levels.js` `CARDS` + `INSIGHTS` cover 7 cards; one PoB2 pin, `5b1fd93`.
+- **Beginner-facing additions (Batches 14–15):** the Go deeper "Why:" line (`whyChanged`) and the Survivability "Fix this first" checklist (`fixFirstHtml` in `js/levels.js`).
 - **WASM op tests (Batch 11):** `tests/e2e/wasm-worker.test.cjs` covers `stat_weights`, `passive_top_nodes`, `test_item`, `suggest_upgrade` on the corpus monk.
 - **`.claude/settings.json`:** allows only the read-only Render calls `list_deploys`, `list_logs`, `get_service`. Add no wildcards.
 
@@ -20,6 +21,10 @@ Run rules: one branch per PR (`claude/<topic>-<suffix>`), draft PR, CI green bef
 2. **Arbiter and T10/T16 bundles:** parked until every number has a cited source.
 3. **PR #25 (Railway):** the owner's decision; it conflicts with the Render decision.
 - Watch: intermittent LuaJIT segfault (exit −11) in `test_workbench` verify: seen once (PR #26). One CI re-run is allowed.
+
+## Prompts for a new chat
+- `docs/prompts/lua-engine-possibilities.md`: three phases (understand PoB2 and the engine, understand a character and the game, then what the setup is best used for).
+- `docs/prompts/encounter-presets.md`: brainstorm one-click encounter presets from the hybrid feature and the pinned PoB2 source.
 
 ## Local environment tricks (cloud sandbox)
 Only needed for worker work. Commit none of this.
