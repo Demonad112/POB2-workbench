@@ -220,14 +220,27 @@ function M.xmlGroupIndex(sg)
   return nil
 end
 
+-- Run fn with the misc calculator's per-call Full DPS rollup off. Headless PoB leaves build.viewMode at "TREE",
+-- and getMiscCalculator ignores useFullDPS=false in TREE mode, so each per-group call recalculated every Full DPS
+-- group (N groups ~ N^2 skill passes). viewMode is read nowhere else in the calc path (Modules/Calcs.lua only).
+function M.withoutFullDpsRollup(fn)
+  local prev = build.viewMode
+  build.viewMode = "CALCS"
+  local ok, err = pcall(fn)
+  build.viewMode = prev
+  if not ok then error(err, 0) end
+end
+
 local function extractActiveGroups()
   local groups = {}
   local socketGroups = build.skillsTab and build.skillsTab.socketGroupList or {}
   local calcFunc = build.calcsTab:GetMiscCalculator()
+  M.withoutFullDpsRollup(function()
   for idx, sg in ipairs(socketGroups) do
     if sg.enabled ~= false and sg.displaySkillList and #sg.displaySkillList > 0 then
       local active = sg.displaySkillList[1]
-      local ok, gOut = pcall(calcFunc, { mainSocketGroup = idx })
+      -- useFullDPS=false: only this group's own outputs are read (see withoutFullDpsRollup).
+      local ok, gOut = pcall(calcFunc, { mainSocketGroup = idx }, false)
       gOut = (ok and gOut) or {}
       local ge = active.activeEffect and active.activeEffect.grantedEffect
       local showAvg = (ge and ge.statSet and ge.statSet.showAverage) or false
@@ -246,6 +259,7 @@ local function extractActiveGroups()
       }
     end
   end
+  end)
   return groups
 end
 
@@ -1847,7 +1861,15 @@ end
 function M.apply(opts)
   opts = opts or {}
   local targetProfile = opts.profile or "sustained_boss"
+  -- CPU ms per phase (os.clock), returned as timings_ms and logged by the worker's [timing] line.
+  local timings, tPhase = {}, os.clock()
+  local function lap(name)
+    local now = os.clock()
+    timings[name] = math.floor((now - tPhase) * 1000 + 0.5)
+    tPhase = now
+  end
   local planRes = M.plan(opts)
+  lap("plan")
   local ct = build.configTab
 
   -- Ensure ConfigSet 1 (imported) is never modified
@@ -1880,10 +1902,13 @@ function M.apply(opts)
   -- Leave selected profile active. Its recalc and group extraction run once, here, and feed both its
   -- profile_outputs entry and the top-level result (they used to run twice: group extraction is the
   -- costliest step on a heavy build).
+  lap("profiles")
   ct:SetActiveConfigSet(selectedSetId, false, true)
   recalcFrame()
   local summary = snapshotSummary(build.calcsTab.mainOutput)
+  lap("recalc")
   local groups = extractActiveGroups()
+  lap("groups")
   if selectedSetId ~= importedId then
     local cs = ct.configSets[selectedSetId]
     profileOutputs[targetProfile] = {
@@ -1904,6 +1929,7 @@ function M.apply(opts)
     defences_live = extractDefences(build.calcsTab.mainOutput),
     profile_outputs = profileOutputs,
     full_dps_audit = planRes.full_dps_audit,
+    timings_ms = timings,
   }
 end
 

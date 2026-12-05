@@ -184,12 +184,14 @@ local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff, includeGroup
   if includeGroups ~= false then
     local socketGroups = build.skillsTab.socketGroupList or {}
     local calcFunc = build.calcsTab:GetMiscCalculator()
+    autoconfig.withoutFullDpsRollup(function()
     for idx, sg in ipairs(socketGroups) do
     if sg.enabled ~= false and sg.displaySkillList and #sg.displaySkillList > 0 then
       local oldActive = sg.mainActiveSkill
       for aIdx, active in ipairs(sg.displaySkillList) do
         sg.mainActiveSkill = aIdx
-        local gOut = calcFunc({ mainSocketGroup = idx }) or {}
+        -- useFullDPS=false: skip the per-call Full DPS rollup (see withoutFullDpsRollup in autoconfig_engine.lua).
+        local gOut = calcFunc({ mainSocketGroup = idx }, false) or {}
         local showAvg = (active.activeEffect and active.activeEffect.grantedEffect and active.activeEffect.grantedEffect.statSet and active.activeEffect.grantedEffect.statSet.showAverage) or false
         local skillName = (active.activeEffect and active.activeEffect.grantedEffect and active.activeEffect.grantedEffect.name) or sg.label or ("Group " .. idx)
         groups[#groups + 1] = {
@@ -208,6 +210,7 @@ local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff, includeGroup
       sg.mainActiveSkill = oldActive
     end
     end
+    end)
   end
 
   local basePhys = numOrZero(out.PhysicalMaximumHitTaken)
@@ -311,7 +314,9 @@ local function handleJsonRequest(req)
     return workbench.encode(result)
   end
 
+  local tLoad = os.clock()
   loadXml(req.xml_path)
+  local loadMs = math.floor((os.clock() - tLoad) * 1000 + 0.5)
 
   if op == "autoconfig_inspect" then
     return dkjson.encode(autoconfig.inspect())
@@ -321,12 +326,14 @@ local function handleJsonRequest(req)
       overrides = req.overrides,
     }))
   elseif op == "autoconfig_apply" then
-    return dkjson.encode(autoconfig.apply({
+    local result = autoconfig.apply({
       profile = req.profile,
       locks = req.locks,
       overrides = req.overrides,
       apply_all_profiles = req.apply_all_profiles,
-    }))
+    })
+    if type(result.timings_ms) == "table" then result.timings_ms.load = loadMs end
+    return dkjson.encode(result)
   elseif op == "autoconfig_compare" then
     return dkjson.encode(autoconfig.compare({
       profile = req.profile,
