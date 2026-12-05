@@ -223,8 +223,27 @@
     renderTimeline();
     if (globalThis.PoB2ProgressionAdvisor) PoB2ProgressionAdvisor.onBuildLoaded(currentBuild);
     if (globalThis.PoB2AutoConfigUI) PoB2AutoConfigUI.onBuildLoaded(currentBuild);
-    if (globalThis.PoB2Levels) PoB2Levels.renderInsights(currentBuild);
+    refreshInsights();
     if (globalThis.PoB2GoDeeper) PoB2GoDeeper.onBuildLoaded(currentBuild);
+  }
+
+  // Page state the layered cards' insights read (Batch 13): optimizer mode, Lineage toggle, boss tier and stress test.
+  function insightContext() {
+    const preset = globalThis.PoB2BossMatrix ? PoB2BossMatrix.BOSS_PRESETS[currentBossPreset] : null;
+    return {
+      mode: currentMode,
+      includeLineage,
+      boss: {
+        thresholds: getActiveBossThresholds(),
+        unbuffed: bossStressUnbuffed,
+        live: (currentBuild && currentBuild._wasmFlasksOffDefences) || null,
+        label: preset ? preset.label : '',
+      },
+    };
+  }
+
+  function refreshInsights(only) {
+    if (globalThis.PoB2Levels && currentBuild) PoB2Levels.renderInsights(currentBuild, insightContext(), only);
   }
 
   function renderWarnings() {
@@ -626,6 +645,7 @@
         </tr>`;
       })
       .join('');
+    refreshInsights(['Support Gem Optimizer']);
   }
 
   function renderGearWorkbench() {
@@ -868,6 +888,7 @@
           )
           .join('')
       : `<div class="diag-item sev-ok"><div class="diag-detail" style="margin-top:0">No defensive flask or charm uptime dependency detected in this export.</div></div>`;
+    refreshInsights(['Damage Channel Threshold Matrix']);
   }
 
   function renderExportPanel() {

@@ -2,7 +2,9 @@
    Each card gets three layers: Insight (always shown), Why? (open from Intermediate), The math (open at Advanced).
    A closed layer can always be opened by hand. Glossary chips come from GLOSSARY below: [[Term]] in layer text.
    Batch 5: the Insight layer is computed from the loaded build (renderInsights): a ranked #1 insight, one
-   recommendation, and a before/after or ranked Δ visual. The math layer ends with a "Where this lives in PoB" line. */
+   recommendation, and a before/after or ranked Δ visual. The math layer ends with a "Where this lives in PoB" line.
+   Batch 13: the Support Gem Optimizer, Rare Affix Audit and Boss threshold matrix cards get layers too. Their insights
+   depend on page state (mapping/bossing mode, Lineage toggle, boss thresholds, flasks-off), passed in as ctx. */
 (function (global) {
   'use strict';
 
@@ -18,6 +20,9 @@
     'Combined DPS': "Damage per second of the main skill's hit, ailments and other sources added together.",
     OverCap: 'Resistance above the 75% cap. It does nothing now but protects you from curses and exposure.',
     Pool: 'A resource that absorbs damage before you die: life, energy shield or mana.',
+    Support: 'A gem linked to an active skill that changes or multiplies it. Each skill has a few support slots.',
+    Affix: 'One mod line on an item. A rare item has up to three prefixes and three suffixes.',
+    Headroom: 'How much bigger the hit you survive is than the boss hit. Below zero, that hit kills you from full.',
   };
 
   // Keyed by the card's <h2> text. insight: plain answer; why: the mechanic in simple words; math: PoB names + location.
@@ -42,7 +47,31 @@
       why: 'Your [[Pool]]s absorb damage, avoidance stops some of it, and recovery refills what you lost. [[EHP]] folds them into one comparable number.',
       math: 'Stats: Life, EnergyShield, Mana, Armour, Evasion, BlockChance, TotalEHP, LifeRegen. PoB: Calcs tab → Defence; Sidebar defence block.',
     },
+    'Support Gem Optimizer': {
+      insight: 'The support gem swap that matters most on your linked skills, for the way you play.',
+      why: 'A [[Support]] multiplies one skill. Mapping keeps clear and area supports; bossing trades them for single-target damage. Supports that spend all Combo or Rage on one hit only suit payoff skills you use once.',
+      math: 'Rules, not a calc: spammed vs one-use payoff skill, clear vs sustained supports, weak damage links, Lineage gems. Swaps rank High priority first, main skill first. "Rank support swaps" above measures each swap with the calc engine. PoB: Skills tab → socket groups; Calcs tab → main skill, to compare a swap.',
+    },
+    'Slot-by-Slot Rare Affix Audit': {
+      insight: 'The gear slot with the most wasted mods. Re-craft or replace it first.',
+      why: 'Every [[Affix]] slot spent on something your build ignores (caster mods on an attack build, utility mods, resistance far past the cap) is a slot that could carry life, damage or a missing resistance.',
+      math: 'Per equipped rare: dead caster mods on attack builds, low-value utility mods, on-kill mana, and resistance mods while that resistance has more than 35% OverCap. Status: 2+ issues = priority, 1 = tweak. PoB: Items tab → equipped slots; Calcs tab → Defence → Resists for OverCap.',
+    },
+    'Damage Channel Threshold Matrix': {
+      insight: 'Which damage type a big boss hit can kill you with, and by how much.',
+      why: 'Bosses telegraph slams of one damage type. If your [[Max Hit]] for that type is below the slam, you die from full. [[Headroom]] shows how far over or under each type is.',
+      math: 'Per channel: PhysicalMaximumHitTaken, FireMaximumHitTaken, ColdMaximumHitTaken, LightningMaximumHitTaken, ChaosMaximumHitTaken ÷ the threshold. Under 85% = danger, under 100% = tight. Flasks & Charms OFF uses a live WASM recalc when ready, else a static penalty. PoB: Calcs tab → Defence → Maximum Hit Taken.',
+    },
   };
+
+  // A card's name is its heading text, or a CARDS key it starts with ("Support Gem Optimizer — Bossing Mode").
+  function cardName(panel) {
+    const h2 = panel.querySelector('.panel-head h2');
+    if (!h2) return null;
+    const text = h2.textContent.trim().replace(/\s+/g, ' ');
+    if (CARDS[text]) return text;
+    return Object.keys(CARDS).find((k) => text.startsWith(`${k} — `)) || null;
+  }
 
   function esc(s) {
     return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -108,11 +137,14 @@
     inner.appendChild(wrap);
   }
 
+  const layersCardName = new WeakMap();
+
   function buildLayers() {
     document.querySelectorAll('.forge-panel').forEach((panel) => {
-      const h2 = panel.querySelector('.panel-head h2');
-      const spec = h2 && CARDS[h2.textContent.trim()];
+      const name = cardName(panel);
+      const spec = name && CARDS[name];
       if (!spec || panel.querySelector('[data-card-layers]')) return;
+      layersCardName.set(panel, name);
       const layers = document.createElement('div');
       layers.className = 'card-layers';
       layers.dataset.cardLayers = '';
@@ -295,23 +327,130 @@
     };
   }
 
+  // ---------- Batch 13: support optimizer, rare affix audit, boss threshold matrix ----------
+
+  const PRIORITY = { High: 0, Medium: 1, Low: 2 };
+
+  function supportInsight(build, ctx) {
+    const opt = global.PoB2Optimizer;
+    if (!opt || !opt.buildSupportRecommendations) return null;
+    const mode = ctx.mode === 'bossing' ? 'bossing' : 'mapping';
+    const modeLabel = mode === 'bossing' ? 'Bossing' : 'Mapping';
+    const recs = opt.buildSupportRecommendations(build, mode, Boolean(ctx.includeLineage));
+    if (!recs.length) return null;
+    // Every swap, best first: priority, then the main skill, then the order the optimizer found it.
+    const swaps = recs.flatMap((r, ri) => r.swaps.map((sw, si) => ({ ...sw, skill: r.skill, isMain: r.isMain, ri, si })))
+      .sort((a, b) => (PRIORITY[a.priority] ?? 3) - (PRIORITY[b.priority] ?? 3)
+        || Number(Boolean(b.isMain)) - Number(Boolean(a.isMain)) || a.ri - b.ri || a.si - b.si);
+    const perSkill = recs.map((r) => {
+      const high = r.swaps.filter((sw) => sw.priority === 'High').length;
+      return { label: r.skill, value: r.swaps.length * 2 + high, n: r.swaps.length, high };
+    }).sort((a, b) => b.value - a.value);
+    if (!swaps.length) {
+      return {
+        lead: `All ${recs.length} linked skill group${recs.length === 1 ? '' : 's'} already fit ${modeLabel} mode: no swap needed.`,
+        rec: mode === 'mapping' ? 'Switch to Bossing mode to see single-target swaps for boss fights.' : 'Switch to Mapping mode to check your clear links.',
+        visual: barsHtml(recs.map((r) => ({ label: r.skill, value: 1, text: '0 swaps', tone: 'is-good' })), `Swaps per skill, ${modeLabel} mode`),
+      };
+    }
+    const top = swaps[0];
+    return {
+      lead: `Swap 1 of ${swaps.length} on ${top.skill}: ${top.remove} → ${top.add} (${top.priority} priority, ${modeLabel} mode).`,
+      rec: top.reason,
+      visual: barsHtml(perSkill.map((p, i) => ({
+        label: p.label, value: Math.max(p.value, 0.01),
+        text: `${p.n} swap${p.n === 1 ? '' : 's'}${p.high ? ` (${p.high} high)` : ''}`,
+        tone: p.n ? (p.high ? 'is-bad' : 'is-warn') : 'is-good',
+      })), `Swaps per skill, ${modeLabel} mode, most first`),
+    };
+  }
+
+  const AUDIT_RANK = { priority: 0, tweak: 1, solid: 2, unique: 3 };
+
+  function gearAuditInsight(build) {
+    const opt = global.PoB2Optimizer;
+    if (!opt || !opt.auditGearAffixes) return null;
+    const audits = opt.auditGearAffixes(build)
+      .map((a, i) => ({ ...a, i }))
+      .sort((a, b) => (AUDIT_RANK[a.status] ?? 4) - (AUDIT_RANK[b.status] ?? 4) || b.issues.length - a.issues.length || a.i - b.i);
+    if (!audits.length) return null;
+    const flagged = audits.filter((a) => a.issues.length);
+    const issues = flagged.reduce((t, a) => t + a.issues.length, 0);
+    const rares = audits.filter((a) => a.status !== 'unique').length;
+    if (!flagged.length) {
+      const target = audits.find((a) => a.targets.length && a.status !== 'unique');
+      return {
+        lead: `No wasted [[Affix]] slots found across ${rares} equipped rare${rares === 1 ? '' : 's'}.`,
+        rec: target ? `Next upgrade, ${target.slot}: ${target.targets[0]}` : 'Your uniques fill the other slots; check OverCap before swapping one for a rare.',
+        visual: barsHtml([{ label: 'Clean rares', value: rares, text: String(rares), tone: 'is-good' },
+          { label: 'Uniques', value: audits.length - rares, text: String(audits.length - rares) }]),
+      };
+    }
+    const top = flagged[0];
+    const issue = top.issues[0].replace(/[.:]\s*$/, '');
+    return {
+      lead: `Fix first: ${top.slot} (${top.name}), ${top.issues.length} wasted [[Affix]] slot${top.issues.length === 1 ? '' : 's'}. ${issues} across ${flagged.length} slot${flagged.length === 1 ? '' : 's'} in total.`,
+      rec: `${issue}.${top.targets.length ? ` Aim for: ${top.targets[0]}` : ''}`,
+      visual: barsHtml(flagged.slice(0, 5).map((a) => ({
+        label: a.slot, value: a.issues.length, text: `${a.issues.length} issue${a.issues.length === 1 ? '' : 's'}`,
+        tone: a.status === 'priority' ? 'is-bad' : 'is-warn',
+      })), 'Wasted mods per slot, worst first'),
+    };
+  }
+
+  function bossMatrixInsight(build, ctx) {
+    const bm = global.PoB2BossMatrix;
+    if (!bm || !bm.evaluateBossReadiness) return null;
+    const boss = ctx.boss || {};
+    const thresholds = boss.thresholds || (bm.BOSS_PRESETS && bm.BOSS_PRESETS.pinnacle && bm.BOSS_PRESETS.pinnacle.thresholds);
+    if (!thresholds) return null;
+    const r = bm.evaluateBossReadiness(build, thresholds, Boolean(boss.unbuffed), boss.live || null);
+    const b = r.bottleneck;
+    if (!b || !(b.target > 0)) return null;
+    const vs = boss.label ? `Against ${boss.label}: ` : '';
+    const flasks = boss.unbuffed ? ' with Flasks & Charms OFF' : '';
+    const pctOf = (row) => `${Math.round(row.ratio * 100)}%`;
+    const bars = barsHtml([...r.rows].sort((x, y) => x.ratio - y.ratio).map((row) => ({
+      label: row.label, value: row.ratio, text: `${pctOf(row)} of target`,
+      tone: row.status === 'danger' ? 'is-bad' : row.status === 'caution' ? 'is-warn' : 'is-good',
+    })), 'Max hit as a share of the boss hit, weakest first');
+    if (b.headroom < 0) {
+      const short = -b.headroom / b.target;
+      return {
+        lead: `${vs}${b.label} hits kill you first. You survive ${compact(b.effectiveMaxHit)}, the hit is ${compact(b.target)} (${Math.round(short * 100)}% short${flasks}).`,
+        rec: `${b.hint}${r.passCount < r.totalCount - 1 ? ` ${r.totalCount - r.passCount - 1} more channel${r.totalCount - r.passCount - 1 === 1 ? '' : 's'} after it.` : ''}`,
+        visual: beforeAfterHtml(`${b.label} max hit vs the boss hit`, b.effectiveMaxHit, b.target,
+          compact(b.effectiveMaxHit), compact(b.target), `+${compact(-b.headroom)} needed`, true) + bars,
+      };
+    }
+    return {
+      lead: `${vs}all ${r.totalCount} damage types clear the boss hit${flasks}. Tightest: ${b.label} at ${pctOf(b)} (+${compact(b.headroom)} [[Headroom]]).`,
+      rec: r.verdict === 'ready' ? `Try a harder tier, or turn on the Flasks & Charms OFF stress test.${boss.unbuffed ? ' You pass that too.' : ''}` : b.hint,
+      visual: bars,
+    };
+  }
+
   const INSIGHTS = {
     'Survivability & Bottleneck Diagnostics': survivabilityInsight,
     'Resistances & OverCap': resistanceInsight,
     'Main Skill Damage Pipeline': damageInsight,
     'Pools, Avoidance & Recovery': poolsInsight,
+    'Support Gem Optimizer': supportInsight,
+    'Slot-by-Slot Rare Affix Audit': gearAuditInsight,
+    'Damage Channel Threshold Matrix': bossMatrixInsight,
   };
 
   // Fill each card's Insight layer from the build; a card with nothing to say keeps its static line.
-  function renderInsights(build) {
+  // ctx: page state the Batch 13 cards read ({ mode, includeLineage, boss: { thresholds, unbuffed, live, label } }).
+  // only: optional list of card names to refresh (a mode or boss-preset change re-renders just its card).
+  function renderInsights(build, ctx, only) {
     document.querySelectorAll('.forge-panel').forEach((panel) => {
-      const h2 = panel.querySelector('.panel-head h2');
-      const name = h2 && h2.textContent.trim();
+      const name = layersCardName.get(panel);
       const box = panel.querySelector('[data-layer-insight]');
-      if (!box || !INSIGHTS[name]) return;
+      if (!box || !INSIGHTS[name] || (only && !only.includes(name))) return;
       let out = null;
       try {
-        out = build ? INSIGHTS[name](build) : null;
+        out = build ? INSIGHTS[name](build, ctx || {}) : null;
       } catch (_) { /* a broken stat block falls back to the static line */ }
       box.dataset.insightReady = out ? 'true' : 'false';
       box.innerHTML = out
