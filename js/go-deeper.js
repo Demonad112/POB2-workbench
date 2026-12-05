@@ -88,13 +88,18 @@
   }
 
   // Same rule for both engines: the decoder's main group (XML numbering), its best active skill; else the best group.
-  function mainSkillDps(calc, b) {
+  // The row it picks is also the row the stun line reads (mainSkillRow), so the stun copy describes the skill the DPS is for.
+  function mainSkillRow(calc, b) {
     const groups = (calc && calc.groups) || [];
     if (!groups.length) return null;
     const main = ((b && b.skills) || []).find((s) => s.is_main);
     const rows = main ? groups.filter((g) => g.xml_index === main.group) : [];
     const pool = rows.length ? rows : groups;
-    return Math.max(...pool.map((g) => num(g.combined_dps) || 0));
+    return pool.reduce((best, g) => ((num(g.combined_dps) || 0) > (num(best.combined_dps) || 0) ? g : best), pool[0]);
+  }
+  function mainSkillDps(calc, b) {
+    const row = mainSkillRow(calc, b);
+    return row ? num(row.combined_dps) || 0 : null;
   }
 
   function pct(from, to) {
@@ -208,22 +213,32 @@
     return `Why: the quick estimate and the Lua engine disagree on this build, so trust the Lua number.${moverText || ' No single defence stat explains it.'}`;
   }
 
-  // D (encounter-widening-decisions.md): hits to Heavy Stun from the In-depth calc's stun_ailment block, the main skill's
-  // average Heavy Stun buildup per hit as % of the enemy's poise (CalcOffence.lua:5568-5586 at 5b1fd93). PoB averages
-  // hits (:5572) and buildup decay is unverified, so the copy says "about". DPS card only, for the Heavy Stunned burst
-  // window and the boss tiers (scenario presets are Advanced-only, so this never shows below Advanced). No block (a
-  // worker without D) says nothing; a block with HeavyStun 0 or omitted (non-finite in Lua) says the hits don't build it.
+  // D (encounter-widening-decisions.md): hits to each poise ailment, from the stun_ailment block of the SAME groups[] row the
+  // DPS card shows (mainSkillRow), i.e. the skill the DPS number is for. Each block is that skill's average buildup per hit as a
+  // % of the enemy's poise (CalcOffence.lua:5568-5588 at 5b1fd93); PoB averages hits (:5572) and buildup decay is unverified, so
+  // the copy says "about". Fallback to the top-level block (PoB's mainSocketGroup output) only when rows lack stun_ailment (an old
+  // worker); nothing when both are absent. DPS card only, for the Heavy Stunned burst window and the boss tiers (scenario presets
+  // are Advanced-only, so this never shows below Advanced).
   const STUN_BOSS_TIERS = ['Boss', 'Pinnacle', 'Uber'];
-  function stunLine(card, deepCalc, overrides) {
+  const STUN_LABELS = [['HeavyStun', 'Heavy Stun'], ['Freeze', 'Freeze'], ['Electrocute', 'Electrocute'], ['Pin', 'Pin']];
+  const isBlock = (x) => x && typeof x === 'object' && !Array.isArray(x);
+  function stunLine(card, deepCalc, overrides, build) {
     const o = overrides || {};
     if (!card || card.noun !== 'DPS') return '';
     if (o.conditionEnemyHeavyStunned !== true && !STUN_BOSS_TIERS.includes(o.enemyIsBoss)) return '';
-    const block = deepCalc && deepCalc.stun_ailment;
-    if (!block || typeof block !== 'object' || Array.isArray(block)) return '';
-    const v = num(block.HeavyStun);
-    if (!(v > 0)) return "Your hits don't build Heavy Stun on this enemy.";
-    const n = Math.ceil(100 / v);
-    return `About ${n.toLocaleString('en-US')} ${n === 1 ? 'hit' : 'hits'} to Heavy Stun this enemy.`;
+    const row = mainSkillRow(deepCalc, build);
+    const block = row && isBlock(row.stun_ailment) ? row.stun_ailment : deepCalc && isBlock(deepCalc.stun_ailment) ? deepCalc.stun_ailment : null;
+    if (!block) return '';
+    const parts = [];
+    STUN_LABELS.forEach(([key, label], i) => {
+      const v = num(block[key]);
+      if (!(v > 0)) return;
+      const n = Math.ceil(100 / v);
+      const count = n.toLocaleString('en-US');
+      parts.push(i === 0 || !parts.length ? `${count} ${n === 1 ? 'hit' : 'hits'} to ${label}` : `${count} to ${label}`);
+    });
+    if (!parts.length) return "Your hits don't build stun or ailment buildup on this enemy.";
+    return `About ${parts.join(' · ')}.`;
   }
 
   function capital(s) {
@@ -478,7 +493,7 @@
       root.querySelector('[data-gd-deep-label]').textContent = `Lua · ${rev}`;
       root.querySelector('[data-gd-line]').textContent = deltaLine(card, q, deep, overrides);
       root.querySelector('[data-gd-why]').textContent = whyChanged(card, quickCalc, deepCalc, overrides);
-      root.querySelector('[data-gd-stun]').textContent = stunLine(card, deepCalc, overrides);
+      root.querySelector('[data-gd-stun]').textContent = stunLine(card, deepCalc, overrides, myBuild);
       const p = pct(q, deep);
       const bar = root.querySelector('[data-gd-bar]');
       bar.style.width = `${Math.min(100, Math.abs(p || 0))}%`;
@@ -834,7 +849,7 @@
   }
   global.PoB2GoDeeper = {
     onBuildLoaded, run, offerRankCheck, runRankCheck, runConfigPlan,
-    explainRanking, summarisePlan, waitEstimate, _deltaLine: deltaLine, _mainSkillDps: mainSkillDps, whyChanged, stunLine,
+    explainRanking, summarisePlan, waitEstimate, _deltaLine: deltaLine, _mainSkillDps: mainSkillDps, _mainSkillRow: mainSkillRow, whyChanged, stunLine,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = { explainRanking, summarisePlan, PRESETS, waitEstimate, enginePhase, whyChanged, CARDS, scenarioWords, settingsWords, deltaLine, stunLine };
 })(typeof window !== 'undefined' ? window : globalThis);
