@@ -1,6 +1,6 @@
-# Grill state: PoB2 Workbench direction (paused 2026-12-05)
+# Grill state: PoB2 Workbench direction (resumed 2026-12-05)
 
-_Snapshot of the grilling session on [feature-first-plan.md](feature-first-plan.md). The grilling found a different product than the plan describes. Where the two disagree, this document wins. Paused so the Lua engine can be validated in a separate chat; resume here with that chat's report._
+_Snapshot of the grilling session on [feature-first-plan.md](feature-first-plan.md). The grilling found a different product than the plan describes. Where the two disagree, this document wins. The Lua engine was validated in a separate chat ([lua-validation-report.md](lua-validation-report.md)); the grill resumed with that evidence._
 
 ---
 
@@ -19,6 +19,10 @@ _Snapshot of the grilling session on [feature-first-plan.md](feature-first-plan.
 | D9 | Lua ↔ WASM relationship | **Hybrid.** (a) **Go deeper:** Lua extends only a few WASM features: **EHP**, **skill DPS**, and **recalculation for validation**, plus maybe 1–2 more. Not every tool. (b) **Advanced Lua-only tools**, including **scenario selection**: boss tiers (e.g. Standard, Pinnacle, Arbiter) and map tiers (e.g. T10 vs T16, with those monsters), among others. Lua is used *after* WASM, as the next step. | Replaces the plan's fixed "Deep = profiles + swap ranking + config" with "go deeper on EHP/DPS/validation + scenario tools". |
 | D10 | Scenario presets | **Deferred to a dedicated brainstorm chat** that understands the Lua engine (after it's validated). Don't design presets here. | Plan's "5 AutoConfig profiles" is now provisional. |
 | D11 | Pin | Carried over from the plan: **`5b1fd93` everywhere.** Not re-grilled. Fact: `worker/Dockerfile` still sets `WORKBENCH_POB2_COMMIT=7d6f530`, so the migration isn't done. | Unchanged. |
+| D12 | Correctness oracle and pin | **WASM↔Lua parity on `5b1fd93` is the source of truth.** The workbench moves from `7d6f530` to `5b1fd93`, and `test_workbench.py` is re-baselined with the report's §4 values (after one more run to capture L57/L59 and the group names). Bare asserts become soft checks so that one drift doesn't hide the rest. When the stats saved in the XML differ from the computed ones, show a plain-words **"your PoB version differs"** banner. The single daemon replaces the dual daemon, which removes the ~48 s cold boot on every tree switch. | Completes D11. Retires `WORKBENCH_DAEMON`. |
+| D13 | Ranking owner | **WASM owns gear and support ranking** (`support_ranker`, `test_item`, `suggest_upgrade`). **Lua checks it:** "Go deeper" re-runs the top picks in workbench `compare`, under the chosen scenario, to confirm or reorder them. This is one of the "1–2 more" go-deeper features. The other is the **autoconfig plan** (Lua-only already). | Settles the overlap flagged in report §5. |
+| D14 | Scenario override path | **Merge into `autoconfig_engine.lua`.** Move the validated arbitrary-`varControls` overrides from `native_analysis.lua` into it. An unknown or unsupported lock key raises an error instead of being silently ignored. Fix the type check so list options (`deliriousPercentage`) are accepted. Then retire `analysis:true`, `native_analysis.lua`, the legacy `autoconfig.lua` and `groups_lib.lua`. | One config engine for scenarios. |
+| D15 | Go-deeper UX | **A per-card button plus Δ.** Only the paired cards (EHP, skill DPS, ranking, validation) get a "Go deeper (~45 s)" button. While it runs, the card shows progress. Afterwards it shows **Quick → In-depth** with a plain-words delta (e.g. "Confirmed within 0.1%", "Against a Pinnacle boss: −31% DPS") and a small engine/revision label. There is no global deep-run button and no separate Lua tab. | Fits D5 (layout unchanged) and D9 (pairing). |
 
 ## 2. Facts gathered (from the code, 2026-12-05)
 
@@ -32,17 +36,44 @@ _Snapshot of the grilling session on [feature-first-plan.md](feature-first-plan.
 
 **Observation:** today the two engines are mostly *separate feature sets*, not one feature at two depths. D9 requires deliberate pairing (WASM EHP ↔ Lua EHP, etc.).
 
-## 3. Paused: waiting on the Lua validation chat
+## 3. Lua validation: done
 
-The owner couldn't say what is wrong with Lua today. They want a dedicated chat to confirm that what the Lua engine **does** matches what they **want**. The prompt is in §5. Bring back its report (`docs/plans/lua-validation-report.md`).
+Report: [lua-validation-report.md](lua-validation-report.md). Key facts used here:
+- Native Lua matches WASM on `5b1fd93`: 206/206 comparable values across 23 builds.
+- The workbench runs on `7d6f530`. Each tree switch costs a cold boot.
+- Scenario tiers: Boss, Pinnacle and Uber exist in PoB (`enemyIsBoss`). **Arbiter and T10/T16 map tiers don't exist in PoB**, so they must be our own config bundles.
+- Render free at about 0.1 CPU: a cold first call takes about 49 s, which is over the 45 s timeout. Warm calls take 0.2–7 s.
+- Test debt:
+  - the autoconfig regression test is skipped for lack of a fixture;
+  - four WASM ops have no tests;
+  - the comparator treats inf vs inf as a mismatch;
+  - the sample, warmup and upgraded fixtures carry fake PlayerStats.
+
+**Default handling of test debt (not re-asked):**
+- Restore the autoconfig fixture.
+- Add tests for workbench parity and the four untested WASM ops.
+- Make the comparator treat inf == inf as a match.
+- Regenerate the three fixtures' PlayerStats, or strip them.
+
+## Confidence
+
+| Branch | Weight | Score |
+|---|---|---|
+| B1 Lua findings → decisions | 20 | 90% |
+| B2 Go-deeper UX contract | 15 | 80% |
+| B3 Hosting | 15 | 0% |
+| B4 Progression and learning layer | 25 | 0% |
+| B5 Dec 11 scope | 15 | 0% |
+| B6 Presets hand-off | 10 | 0% |
+| **Total** | | **30%** |
 
 ## 4. Open branches (resume after validation)
 
 Order roughly by dependency.
 
-1. **Lua findings → decisions.** Which validation findings to fix, retire or keep. Which 1–2 extra "go deeper" features join EHP, DPS and validation.
-2. **"Go deeper" UX contract.** How a WASM result offers the Lua step, how both numbers are shown together (Quick → Deep Δ), and engine/revision labels, within the unchanged layout (D5).
-3. **Hosting.** With 45 s acceptable (D8): Render free (current), Hugging Face Spaces, Oracle Always Free, or no server. Needs the validation chat's timing data.
+1. ~~Lua findings → decisions~~ (D12–D14).
+2. ~~"Go deeper" UX contract~~ (D15). Open detail: where the scenario selector sits (goes with B6).
+3. **Hosting.** With 45 s acceptable (D8): Render free (current), Hugging Face Spaces, Oracle Always Free, or no server. Timings are in report §7.
 4. **Progression and learning layer.** How the tool "grows with the player" (D2): beginner vs deeper views, explanations, learn-more, when to point at PoB. Biggest unexplored branch.
 5. **Dec 11 scope.** What must exist for launch-wave players versus later.
 6. **Scenario presets brainstorm (separate chat, D10).** Boss and map tier presets, what each changes in config, and how it's explained to beginners.
