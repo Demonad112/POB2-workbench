@@ -591,7 +591,7 @@ class NumericOverlayTest(unittest.TestCase):
               "enemyLightningResist": -20, "enemyChaosResist": 0}
         req = {"xml": SAMPLE_XML, "operation": "scan", "overlay": ok}
         self.assertEqual(workbench_request.validate(req)["overlay"], ok)
-        for bad in ({"enemyLevel": 0}, {"enemyLevel": "85"}, {"enemyFireResist": 101}, {"enemyColdResist": True},
+        for bad in ({"enemyLevel": 0}, {"enemyLevel": 86}, {"enemyLevel": "85"}, {"enemyFireResist": 101}, {"enemyColdResist": True},
                     {"enemyArmour": 100}):
             with self.assertRaises(ValueError, msg=bad):
                 workbench_request.validate({"xml": SAMPLE_XML, "operation": "scan", "overlay": bad})
