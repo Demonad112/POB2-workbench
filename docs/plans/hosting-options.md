@@ -219,7 +219,7 @@ Earlier real-Render figure for comparison (§2.4, validation report §7): first 
 Facts:
 - At 1 CPU the full cold path (container start → first calc done) is **3.7 s**; at 0.5 CPU 7.3 s; at 0.25 CPU 16.2 s; at 0.1 CPU **45.5 s** (one run). The curve is close to inverse in CPU, as §5.1 predicted. The §3 estimates of "8-15 s" at 1 vCPU were pessimistic by about 2-4×.
 - Memory is flat: peak 235-251 MiB in all 18 rows (no OOM). That is ≈48% of 512 MB, so the Railway 0.5 GB cap has headroom for `/api/calc`. `/autoconfig/plan` and the workbench were **not** measured, and §2.4 saw 262 MiB for them.
-- **Warm-before-bind does not move the total.** `full` shifts the wait from `/api/calc` into `/health` (health 0.2 → 3.7 s, first calc 3.5 → 0.4 s at 1 CPU) and the total stays within -0.3 to +2.9 s of `base`, slightly worse at low CPU (+2.4 s at 0.1, +2.9 s at 0.25, +1.3 s at 0.5, +0.3 s at 1). `boot` (daemon only) is no better. `nowarm` ≈ `base`, so today's warm-up thread buys nothing for a client that calls `/api/calc` right after `/health`.
+- **Warm-before-bind does not move the total.** `full` shifts the wait from `/api/calc` into `/health` (health 0.2 → 3.7 s, first calc 3.5 → 0.4 s at 1 CPU) and the total is +0.3 to +2.9 s versus `base`, worse at low CPU (+2.4 s at 0.1, +2.9 s at 0.25, +1.3 s at 0.5, +0.3 s at 1). `boot` (daemon only) is no better. `nowarm` ≈ `base`, so today's warm-up thread buys nothing for a client that calls `/api/calc` right after `/health`.
 
 Interpretation:
 - It helps only when the user's first call arrives later than the boot (a gap of 4 s at 1 CPU). That gap case was not measured separately. `full`'s 0.4 s first call is the upper bound of the gain, and `base` already captures it whenever the CPU is available during the gap.
