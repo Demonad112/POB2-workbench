@@ -496,16 +496,16 @@
           <p class="wb-status wb-rank-progress" id="wbSupportProgress" role="status"></p>
         </section>
         <div class="forge-panel optimizer-bar">
-          <div>
+          <div class="panel-head">
             <h2>Support Gem Optimizer — <span id="optModeHeading">Mapping Mode</span></h2>
-            <p class="panel-desc" id="optModeDesc">
-              Preserves clear and AoE coverage supports while flagging weak damage links and filtering out combo/rage-consuming supports on spammed skills.
-            </p>
+            <label class="toggle-control">
+              <input type="checkbox" id="toggleLineage" />
+              <span>Include Lineage supports</span>
+            </label>
           </div>
-          <label class="toggle-control">
-            <input type="checkbox" id="toggleLineage" />
-            <span>Include Lineage supports</span>
-          </label>
+          <p class="panel-desc" id="optModeDesc">
+            Preserves clear and AoE coverage supports while flagging weak damage links and filtering out combo/rage-consuming supports on spammed skills.
+          </p>
         </div>
 
         <div id="optimizerCards" class="opt-grid"></div>
