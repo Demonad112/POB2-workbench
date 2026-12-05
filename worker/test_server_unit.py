@@ -227,6 +227,30 @@ class TestDaemonTimeoutRecovery(unittest.TestCase):
         self.assertTrue(self.daemon.is_alive())
         self.assertEqual(self.daemon.calls_since_boot, 1)
 
+    def test_lock_timeout_refuses_instead_of_queueing_forever(self):
+        self.daemon.lock_timeout = 0.2
+        held, release = threading.Event(), threading.Event()
+
+        def hold():
+            with self.daemon.lock:
+                held.set()
+                release.wait(5)
+
+        t = threading.Thread(target=hold)
+        t.start()
+        held.wait(5)
+        try:
+            with self.assertRaises(server.WorkerBusy):
+                self.daemon.request("calc", SAMPLE_XML, extra={"tag": "q"}, cacheable=False)
+            self.assertEqual(self.daemon.waiting, 0)
+            self.assertGreaterEqual(self.daemon.last_request_stats()["lock_wait_ms"], 150)
+            self.assertFalse(self.daemon.is_alive())  # the refused job never reached the daemon
+        finally:
+            release.set()
+            t.join(5)
+        # The lock was never taken by the refused call, so the next request runs normally.
+        self.assertEqual(self.daemon.request("calc", SAMPLE_XML, extra={"tag": "ok"}, cacheable=False), {"tag": "ok"})
+
     def test_boot_timeout_raises_and_kills(self):
         self.script.write_text("import time\ntime.sleep(30)\n")
         self.daemon.boot_timeout = 1
@@ -339,6 +363,8 @@ class TestHttpEndpoints(unittest.TestCase):
         self.assertIn("uptime_sec", data)
         self.assertIn("workbench_daemon_alive", data)
         self.assertIn("workbench_daemon_restarts", data)
+        self.assertEqual(data["timeouts"], {"lock": server.LOCK_TIMEOUT, "boot": server.BOOT_TIMEOUT,
+                                            "calc": server.CALC_TIMEOUT})
 
     def test_unknown_route_returns_404(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
@@ -429,6 +455,36 @@ class TestHttpEndpoints(unittest.TestCase):
         self.assertEqual(f["state"], "cold")
         self.assertEqual(f["boot_ms"], "4000")
         self.assertEqual(f["groups"], "-")
+
+    def test_busy_worker_returns_503_with_retry_after(self):
+        def fake_request(op, xml_text, extra=None, **_kw):
+            server.DAEMON._tls.stats = {"daemon_op": op, "cache_hit": False, "lock_wait_ms": 60000}
+            raise server.WorkerBusy("Worker busy: another calculation held the engine for over 60s.")
+        req = urllib.request.Request(self._url("/autoconfig/apply"), data=json.dumps({"xml": SAMPLE_XML}).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with mock.patch.object(server.DAEMON, "request", side_effect=fake_request):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(ctx.exception.code, 503)
+        self.assertEqual(ctx.exception.headers.get("Retry-After"), "10")
+        self.assertIn("busy", json.loads(ctx.exception.read())["error"])
+
+    def test_timing_log_includes_lua_phase_timings(self):
+        def fake_request(op, xml_text, extra=None, **_kw):
+            server.DAEMON._tls.stats = {"daemon_op": op, "cache_hit": False, "calls_since_boot": 2}
+            return {"groups": [], "timings_ms": {"load": 250, "plan": 180, "groups": 80}}
+        with mock.patch.object(server.DAEMON, "request", side_effect=fake_request):
+            _, f = self._post_capturing_log("/autoconfig/apply", {"xml": SAMPLE_XML})
+        self.assertEqual(f["lua_ms"], "groups:80,load:250,plan:180")
+
+    def test_timing_log_omits_lua_timings_on_cache_hit(self):
+        def fake_request(op, xml_text, extra=None, **_kw):
+            server.DAEMON._tls.stats = {"daemon_op": op, "cache_hit": True}
+            return {"groups": [], "timings_ms": {"load": 250}}
+        with mock.patch.object(server.DAEMON, "request", side_effect=fake_request):
+            _, f = self._post_capturing_log("/autoconfig/apply", {"xml": SAMPLE_XML})
+        self.assertEqual(f["state"], "cache")
+        self.assertNotIn("lua_ms", f)
 
     def test_timing_log_on_bad_request(self):
         status, f = self._post_capturing_log("/api/calc", {})

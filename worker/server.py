@@ -40,6 +40,9 @@ API_TOKEN = os.environ.get("API_TOKEN", "").strip()
 ALLOWED_ORIGIN = os.environ.get("ALLOWED_ORIGIN", "*").strip()
 CALC_TIMEOUT = int(os.environ.get("CALC_TIMEOUT", "90"))
 BOOT_TIMEOUT = int(os.environ.get("BOOT_TIMEOUT", "45"))
+# Longest a request queues on RUNTIME_LOCK before it is refused with 503. Without a bound, a request the browser
+# already gave up on still runs later and delays every request behind it.
+LOCK_TIMEOUT = int(os.environ.get("LOCK_TIMEOUT", "60"))
 MAX_BODY_BYTES = 2_000_000
 MAX_XML_BYTES = 10_000_000  # cap on inflated share-code XML (zip-bomb guard)
 MAX_WHAT_IF_MODS = 20
@@ -52,6 +55,10 @@ WARMUP = os.environ.get("WARMUP", "1").strip() != "0"
 
 BASE64_RE = re.compile(r"^[A-Za-z0-9_\-+/=]+$")
 SERVER_START_TIME = time.monotonic()
+
+
+class WorkerBusy(RuntimeError):
+    """RUNTIME_LOCK was not free within LOCK_TIMEOUT: another job is running and this one was not started."""
 
 
 class InputValidationError(ValueError):
@@ -175,11 +182,13 @@ class LuaJitDaemon:
     """Manages a single warm persistent LuaJIT daemon process with lock serialization,
     timeout recovery, and automatic crash restart."""
 
-    def __init__(self, pob2_dir: str, driver_path: str, boot_timeout: int = BOOT_TIMEOUT, calc_timeout: int = CALC_TIMEOUT, on_before_start=None, runtime_lock=None):
+    def __init__(self, pob2_dir: str, driver_path: str, boot_timeout: int = BOOT_TIMEOUT, calc_timeout: int = CALC_TIMEOUT, on_before_start=None, runtime_lock=None,
+                 lock_timeout: int = LOCK_TIMEOUT):
         self.pob2_dir = pob2_dir
         self.driver_path = driver_path
         self.boot_timeout = boot_timeout
         self.calc_timeout = calc_timeout
+        self.lock_timeout = lock_timeout
         self.on_before_start = on_before_start
         self.lock = runtime_lock if runtime_lock is not None else threading.RLock()
         self.cache_lock = threading.Lock()
@@ -340,10 +349,13 @@ class LuaJitDaemon:
         with self.cache_lock:
             self.waiting += 1
         try:
-            self.lock.acquire()
+            acquired = self.lock.acquire(timeout=self.lock_timeout)
         finally:
             with self.cache_lock:
                 self.waiting -= 1
+        if not acquired:
+            self._stat(lock_wait_ms=int((time.monotonic() - lock_t0) * 1000))
+            raise WorkerBusy(f"Worker busy: another calculation held the engine for over {self.lock_timeout}s.")
         try:
             self._stat(lock_wait_ms=int((time.monotonic() - lock_t0) * 1000))
             if cacheable:
@@ -588,15 +600,19 @@ class WorkerHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Methods", "GET, POST, HEAD, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
 
-    def _send_json(self, status: int, payload: dict):
+    def _send_json(self, status: int, payload: dict, extra_headers: dict = None):
         self._resp_status = status
         groups = payload.get("groups") if isinstance(payload, dict) else None
         self._resp_groups = len(groups) if isinstance(groups, list) else None
+        timings = payload.get("timings_ms") if isinstance(payload, dict) else None
+        self._resp_lua_timings = timings if isinstance(timings, dict) else None
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self._send_cors_headers()
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        for name, value in (extra_headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         try:
             self.wfile.write(body)
@@ -648,6 +664,9 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 "cache_hits": DAEMON.cache_hits + (0 if WORKBENCH_DAEMON is DAEMON else WORKBENCH_DAEMON.cache_hits),
                 "cache_misses": DAEMON.cache_misses + (0 if WORKBENCH_DAEMON is DAEMON else WORKBENCH_DAEMON.cache_misses),
                 "uptime_sec": int(time.monotonic() - SERVER_START_TIME),
+                # Seconds. A client's request timeout should exceed lock + boot + calc, or it gives up on a job the
+                # worker is still running (see js/live-engine.js requestTimeoutFor).
+                "timeouts": {"lock": LOCK_TIMEOUT, "boot": BOOT_TIMEOUT, "calc": CALC_TIMEOUT},
                 "analysis_schema": 2,
                 "workbench_operations": OPERATIONS,
                 "workbench_pob2_commit": WORKBENCH_POB2_COMMIT,
@@ -684,6 +703,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
         self._timing_xml_bytes = None
         self._resp_status = None
         self._resp_groups = None
+        self._resp_lua_timings = None
         DAEMON.reset_request_stats()
         WORKBENCH_DAEMON.reset_request_stats()
         try:
@@ -715,6 +735,9 @@ class WorkerHandler(BaseHTTPRequestHandler):
             "xml_bytes": self._timing_xml_bytes if self._timing_xml_bytes is not None else "-",
             "groups": self._resp_groups if self._resp_groups is not None else "-",
         }
+        # Per-phase Lua CPU ms (apply only). A cache hit returns the stored result's timings, so skip them there.
+        if self._resp_lua_timings and state != "cache":
+            fields["lua_ms"] = ",".join(f"{k}:{v}" for k, v in sorted(self._resp_lua_timings.items()))
         print("[timing] " + " ".join(f"{k}={v}" for k, v in fields.items()), flush=True)
 
     def _handle_post(self, path: str):
@@ -801,6 +824,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 self._send_json(200, result)
         except subprocess.TimeoutExpired:
             self._send_json(504, {"error": f"PoB2 calculation timed out after {CALC_TIMEOUT}s."})
+        except WorkerBusy as exc:
+            self._send_json(503, {"error": str(exc) + " Retry in a few seconds."}, extra_headers={"Retry-After": "10"})
         except Exception as exc:
             self._send_json(500, {"error": str(exc)})
 

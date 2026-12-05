@@ -13,7 +13,12 @@
   const STORAGE_KEY = 'pob2_studio_live_engine_v1';
   const HOSTED_RENDER_ENDPOINT = 'https://pob2-workbench-worker.onrender.com';
   const WORKER_SCRIPT = 'js/pob2-wasm-worker.js?v=p1';
-  const HTTP_TIMEOUT_MS = 75000;
+  // A POST must outlive the worker's own worst case (queue on the engine lock + daemon boot + calculation), or the
+  // browser gives up on a job the worker still finishes, and the retry queues behind it. The worker advertises those
+  // limits in /health "timeouts" (seconds); until it has answered, assume its defaults (60 + 45 + 90).
+  const HTTP_TIMEOUT_MARGIN_MS = 15000;
+  const HTTP_TIMEOUT_MS = (60 + 45 + 90) * 1000 + HTTP_TIMEOUT_MARGIN_MS;
+  const serverTimeouts = new Map();
   const WARMUP_TTL_MS = 4 * 60 * 1000;
   const warmupState = new Map();
 
@@ -209,6 +214,17 @@
     }
   }
 
+  function rememberServerTimeouts(ep, health) {
+    const t = health && health.timeouts;
+    if (!t) return;
+    const total = ['lock', 'boot', 'calc'].reduce((sum, k) => sum + (Number(t[k]) > 0 ? Number(t[k]) : 0), 0);
+    if (total > 0) serverTimeouts.set(ep, total * 1000 + HTTP_TIMEOUT_MARGIN_MS);
+  }
+
+  function requestTimeoutFor(ep) {
+    return serverTimeouts.get(ep) || HTTP_TIMEOUT_MS;
+  }
+
   function warmUp(endpointOverride) {
     const cfg = getConfig();
     const ep = endpointOverride !== undefined ? String(endpointOverride).trim().replace(/\/+$/, '') : (cfg.endpoint || HOSTED_RENDER_ENDPOINT);
@@ -223,7 +239,10 @@
       method: 'GET',
       headers: tokenFor(ep, cfg) ? { Authorization: `Bearer ${tokenFor(ep, cfg)}` } : {},
     }, 65000)
-      .then((res) => ({ ok: res.ok, status: res.status }))
+      .then(async (res) => {
+        if (res.ok) rememberServerTimeouts(ep, await res.json().catch(() => null));
+        return { ok: res.ok, status: res.status };
+      })
       .catch((err) => ({ ok: false, error: err && err.message ? err.message : String(err) }))
       .finally(() => {
         const entry = warmupState.get(ep);
@@ -251,6 +270,7 @@
         return { ok: false, error: `Worker returned HTTP ${res.status}` };
       }
       const data = await res.json();
+      rememberServerTimeouts(ep, data);
       return { ok: true, data };
     } catch (err) {
       return { ok: false, error: `Could not reach ${ep}/health (${err.message || err})` };
@@ -313,7 +333,7 @@
         method: 'POST',
         headers: buildHeaders(cfg.token),
         body: JSON.stringify(payload),
-      });
+      }, requestTimeoutFor(cfg.endpoint));
       const text = await res.text();
       let json;
       try {
@@ -357,7 +377,7 @@
         headers: buildHeaders(tokenFor(endpoint, config)),
         body: JSON.stringify({ ...request, xml }),
         signal,
-      });
+      }, requestTimeoutFor(endpoint));
     } catch (error) {
       if (error.name === 'AbortError') throw error;
       if (error.message && error.message.includes('timed out')) throw error;
@@ -419,7 +439,7 @@
       method: 'POST',
       headers: buildHeaders(tokenFor(ep, cfg)),
       body: JSON.stringify(body || {}),
-    });
+    }, requestTimeoutFor(ep));
     const text = await res.text();
     let json;
     try {
