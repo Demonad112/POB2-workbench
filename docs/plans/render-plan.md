@@ -20,7 +20,7 @@
 
 ## Batches
 
-**Status (2026-12-05):** Batches 9, 10, 12 and 13 are merged (PRs #30, #32, #33, #35); Batch 11 was skipped by the owner. Open items are tracked in `handoff-next.md`.
+**Status (2026-12-05):** Batches 9, 10, 11, 12 and 13 are done (PRs #30, #32, the Batch 11 tests PR, #33, #35); Batch 11 was skipped first and then reinstated by the owner for the four op tests only. Open items are tracked in `handoff-next.md`.
 
 | # | Batch | Handoff items | Done when |
 |---|---|---|---|
