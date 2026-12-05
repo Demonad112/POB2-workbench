@@ -2873,6 +2873,9 @@ code {
 .insight-rec { color: var(--ink-muted); font-size: 0.85rem; }
 .insight-visual { margin: 0.2rem 0 0; display: grid; gap: 0.25rem; font-size: 0.78rem; color: var(--ink-muted); }
 .insight-visual figcaption { color: var(--ink-subtle); }
+.insight-checklist ol { margin: 0; padding-left: 1.2rem; display: grid; gap: 0.3rem; }
+.insight-checklist li strong { color: var(--ink-vellum); }
+.insight-checklist li[data-severity="critical"] strong { color: var(--signal-bad, var(--signal-warn)); }
 .insight-bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.2rem; }
 .insight-bars li, .ba-row { display: grid; grid-template-columns: 5.5rem 1fr minmax(4rem, auto); gap: 0.5rem; align-items: center; }
 .insight-bars li.is-top .ib-label { color: var(--ink-vellum); font-weight: 600; }
