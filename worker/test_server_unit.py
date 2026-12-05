@@ -584,6 +584,18 @@ class TestHttpEndpoints(unittest.TestCase):
         self.assertEqual(f["xml_bytes"], "-")
 
 
+
+class NumericOverlayTest(unittest.TestCase):
+    def test_enemy_level_and_resists_accepted_and_bounded(self):
+        ok = {"enemyIsBoss": "Pinnacle", "enemyLevel": 85, "enemyFireResist": 0, "enemyColdResist": 75,
+              "enemyLightningResist": -20, "enemyChaosResist": 0}
+        req = {"xml": SAMPLE_XML, "operation": "scan", "overlay": ok}
+        self.assertEqual(workbench_request.validate(req)["overlay"], ok)
+        for bad in ({"enemyLevel": 0}, {"enemyLevel": "85"}, {"enemyFireResist": 101}, {"enemyColdResist": True},
+                    {"enemyArmour": 100}):
+            with self.assertRaises(ValueError, msg=bad):
+                workbench_request.validate({"xml": SAMPLE_XML, "operation": "scan", "overlay": bad})
+
 if __name__ == "__main__":
     unittest.main()
 
