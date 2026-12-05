@@ -371,7 +371,7 @@
     wrap.hidden = false;
     tbody.innerHTML = applyData.groups.map((g) => `
       <tr class="${g.is_main ? 'ac-row-main' : ''}">
-        <td>${escapeHtml(g.group)}</td>
+        <td>${escapeHtml(g.xml_index ?? g.group)}</td>
         <td><strong>${escapeHtml(g.skill)}</strong>${g.is_main ? ' <span class="ac-badge ac-badge-enable">Main</span>' : ''}</td>
         <td class="num">${fmtNum(g.total_dps)}</td>
         <td class="num">${fmtNum(g.combined_dps)}</td>
