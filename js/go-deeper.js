@@ -114,7 +114,7 @@
     const overrides = { ...presetById(root.querySelector('[data-gd-boss]').value).overrides };
     if (levelRaw !== '') {
       const lvl = Math.round(Number(levelRaw));
-      if (Number.isFinite(lvl) && lvl >= 1 && lvl <= 100) overrides.enemyLevel = lvl;
+      if (Number.isFinite(lvl) && lvl >= 1 && lvl <= 85) overrides.enemyLevel = lvl;
     }
     return overrides;
   }
@@ -200,7 +200,7 @@
             <select data-gd-boss aria-label="${esc(card.title)} scenario">${presetOptions(false)}</select>
           </label>
           <label class="gd-scenario">Enemy level
-            <input type="number" min="1" max="100" step="1" inputmode="numeric" data-gd-level placeholder="saved" aria-label="${esc(card.title)} enemy level" />
+            <input type="number" min="1" max="85" step="1" inputmode="numeric" data-gd-level placeholder="saved" aria-label="${esc(card.title)} enemy level" />
           </label>
           <p class="gd-preset-copy gd-scenario" data-gd-preset-copy>${esc(PRESETS[0].copy)}</p>
         </div>

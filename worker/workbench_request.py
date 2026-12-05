@@ -11,7 +11,7 @@ BOOLEAN_OPTIONS = {
 # Numeric enemy settings the Scenario presets use (docs/plans/scenario-presets.md). PoB's ConfigOptions types:
 # enemyLevel is "count", the resists are "countAllowZero"; autoconfig_engine.validateOverrides re-checks them in Lua.
 NUMERIC_OPTIONS = {
-    "enemyLevel": (1, 100),
+    "enemyLevel": (1, 85),  # PoB clamps at data.misc.MaxEnemyLevel = 85 (Data.lua:291, ConfigTab.lua:1161)
     "enemyFireResist": (-200, 100),
     "enemyColdResist": (-200, 100),
     "enemyLightningResist": (-200, 100),
