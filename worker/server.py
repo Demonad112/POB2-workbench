@@ -461,15 +461,15 @@ def warm_daemon(daemon=None, xml_path: str = WARMUP_XML_PATH) -> bool:
 
 
 def run_pob2_luajit(xml_text: str, what_if_mods: list, options=None) -> dict:
-    """Backward-compatible entry point for /api/calc (supports legacy what_if_mods, flasks-off, and opt-in native analysis)."""
+    """Entry point for /api/calc: what-if mods, flasks-off, and an optional validated scenario `overrides` map."""
     options = options or {}
-    if options.get("analysis"):
-        return DAEMON.request("native_analysis", xml_text, extra={"options": options})
     extra = {}
     if options.get("include_flasks_off"):
         extra["include_flasks_off"] = True
     if options.get("include_groups") is False:
         extra["include_groups"] = False
+    if options.get("overrides"):
+        extra["overrides"] = options["overrides"]
     return DAEMON.request("calc", xml_text, extra=extra, what_if_mods=what_if_mods)
 
 
@@ -538,31 +538,31 @@ def run_workbench(workbench: dict) -> dict:
     return result
 
 
-def analysis_options(p):
-    if not p.get("analysis"):
-        return {}
-    auto = p.get("auto_config", False)
-    if auto not in (False, "apply", "suggest"):
-        raise ValueError("Invalid auto_config")
-    full = p.get("full_dps", "export")
-    if full not in ("export", "all", "custom"):
-        raise ValueError("Invalid full_dps")
-    overrides = p.get("overrides", {})
-    if not isinstance(overrides, dict) or len(overrides) > 64 or any(not isinstance(k, str) or not k.isalnum() or type(v) not in (bool, int, float, str) or len(str(v)) > 128 for k,v in overrides.items()):
-        raise ValueError("Invalid overrides")
-    trials = p.get("trials", 10)
-    if type(trials) is not int or not 0 <= trials <= 40:
-        raise ValueError("Invalid trial budget")
-    indices = p.get("full_dps_groups", [])
-    if not isinstance(indices, list) or len(indices) > 100 or any(type(i) is not int or not 1 <= i <= 100 for i in indices):
-        raise ValueError("Invalid group indices")
-    measure = p.get("measure", [])
-    if not isinstance(measure, list) or len(measure) > 5 or any(not isinstance(m, dict) or set(m) != {"key"} or not isinstance(m["key"], str) for m in measure):
-        raise ValueError("Invalid measure list")
-    if p.get("what_if_mods"):
-        raise ValueError("Use the legacy endpoint mode for what-if modifiers")
-    return dict(analysis=True, include_groups=p.get("include_groups") is True, auto_config=auto, catalog=p.get("catalog") is True, trials=trials, overrides=overrides, full_dps=full, full_dps_groups=indices, measure=measure)
+MAX_OVERRIDES = 64
+OVERRIDE_KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
 
+
+def validate_overrides(value) -> dict:
+    """Shape check for the flat scenario map {configVar: value} on /api/calc. The Lua engine checks each key
+    against PoB's ConfigOptions and each value against the option's type (INVALID_CONFIG -> 400)."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or len(value) > MAX_OVERRIDES:
+        raise ValueError(f"overrides must be an object of at most {MAX_OVERRIDES} configuration keys")
+    for k, v in value.items():
+        if not isinstance(k, str) or not OVERRIDE_KEY_RE.match(k):
+            raise ValueError(f"Invalid configuration key: {k!r}")
+        if type(v) not in (bool, int, float, str) or len(str(v)) > 128:
+            raise ValueError(f"Invalid value for configuration key {k}")
+    return dict(value)
+
+
+def is_invalid_config(exc: Exception) -> bool:
+    return isinstance(exc, RuntimeError) and "INVALID_CONFIG:" in str(exc)
+
+
+def invalid_config_message(exc: Exception) -> str:
+    return str(exc)[str(exc).index("INVALID_CONFIG:"):]
 
 
 def format_lua_timings(timings: dict) -> str:
@@ -650,7 +650,6 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 # Seconds. A client's request timeout should exceed lock + boot + calc, or it gives up on a job the
                 # worker is still running (see js/live-engine.js requestTimeoutFor).
                 "timeouts": {"lock": LOCK_TIMEOUT, "boot": BOOT_TIMEOUT, "calc": CALC_TIMEOUT},
-                "analysis_schema": 2,
                 "workbench_operations": OPERATIONS,
                 "autoconfig_endpoints": [
                     "/autoconfig/inspect",
@@ -754,17 +753,20 @@ class WorkerHandler(BaseHTTPRequestHandler):
             if path == "/api/calc":
                 try:
                     what_if_mods = validate_what_if_mods(payload.get("what_if_mods"))
-                    options = analysis_options(payload)
+                    overrides = validate_overrides(payload.get("overrides"))
                 except ValueError as exc:
                     self._send_json(400, {"error": str(exc)})
                     return
-                if not options:
-                    if payload.get("include_flasks_off"):
-                        options["include_flasks_off"] = True
-                    if payload.get("include_groups") is False:
-                        options["include_groups"] = False
+                options = {}
+                if payload.get("include_flasks_off"):
+                    options["include_flasks_off"] = True
+                if payload.get("include_groups") is False:
+                    options["include_groups"] = False
+                if overrides:
+                    options["overrides"] = overrides
                 result = run_pob2_luajit(xml_text, what_if_mods, options)
-                self._send_json(200, result)
+                # Go deeper's "Lua · <rev>" label (outline §4).
+                self._send_json(200, {**result, "pob2_commit": POB2_COMMIT})
                 return
 
             locks = payload.get("locks") if isinstance(payload.get("locks"), dict) else {}
@@ -808,6 +810,9 @@ class WorkerHandler(BaseHTTPRequestHandler):
         except WorkerBusy as exc:
             self._send_json(503, {"error": str(exc) + " Retry in a few seconds."}, extra_headers={"Retry-After": "10"})
         except Exception as exc:
+            if is_invalid_config(exc):
+                self._send_json(400, {"error": invalid_config_message(exc)})
+                return
             self._send_json(500, {"error": str(exc)})
 
 

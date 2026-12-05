@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Container smoke test: wait for /health, then for each bundled sample build run /api/calc
-(legacy + native analysis) and a Workbench review that asserts the resolved class.
+(legacy + scenario overrides) and a Workbench review that asserts the resolved class.
 
 Usage: python3 worker/smoke_test.py [endpoint] [--timeout SECONDS]
 Stdlib only. Exits non-zero on any failure.
@@ -104,14 +104,13 @@ def check_sample(base, name, xml):
     print(f"{name} /api/calc ok: {len(groups)} groups, {len(stats)} stats, "
           f"top skill {max(groups, key=lambda g: g.get('total_dps') or 0).get('skill')}")
 
-    # Native analysis path: strict Spec parsing (needs class ids), auto-config suggestion trials, FullDPS.
-    data = post(base, "/api/calc", {"xml": xml, "analysis": True, "include_groups": True,
-                                    "auto_config": "suggest", "trials": 2})
-    check(data.get("schema_version"), f"{name} analysis returned no schema_version: {dump(data)}")
-    check(data.get("stats"), f"{name} analysis returned no stats: {dump(data)}")
-    check(data.get("groups"), f"{name} analysis returned no groups: {dump(data)}")
-    check(data.get("autoConfig"), f"{name} analysis returned no autoConfig suggestions: {dump(data)}")
-    print(f"{name} /api/calc analysis ok: schema {data.get('schema_version')}, {len(data['groups'])} groups")
+    # Scenario path (Go deeper): flat overrides validated and applied by autoconfig_engine.lua before the calc.
+    data = post(base, "/api/calc", {"xml": xml, "include_groups": False,
+                                    "overrides": {"enemyIsBoss": "Pinnacle", "enemyLevel": 83}})
+    check(data.get("overrides_applied") == {"enemyIsBoss": "Pinnacle", "enemyLevel": 83},
+          f"{name} scenario calc did not echo its overrides: {dump(data)}")
+    check(data.get("defences_live"), f"{name} scenario calc returned no stats: {dump(data)}")
+    print(f"{name} /api/calc scenario ok: {data['overrides_applied']}")
 
     # Workbench review runs on the separately pinned workbench PoB2 tree. Both samples are a
     # Monk/Invoker; asserting the resolved class catches a Spec that loads as the wrong class.

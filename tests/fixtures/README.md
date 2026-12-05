@@ -4,6 +4,7 @@
 |---|---|---|
 | `corpus/*.code.txt` | Copied verbatim from [disco-pob-calc](https://github.com/Demonad112/disco-pob-calc) `fixtures/corpus/` at `fe81ee3` | `worker/test_workbench.py` (default corpus) |
 | `autoconfig/monk-configured.xml` | `corpus/monk-configured.code.txt`, decoded (base64url + zlib) to XML | `worker/test_autoconfig.py` |
+| `go-deeper/sample-calc.json` | Native LuaJIT `/api/calc` answer (5b1fd93, `overrides: {}`) for `SAMPLE_XML` in `js/sample-build.js`, recorded from the worker image | `tests/e2e/wasm-worker.test.cjs` (Go deeper parity) |
 
 `test_autoconfig.py` was written against `ppr8rsQTaioJ.xml`, which was never committed here or in disco-pob-calc. It still
 prefers that file when `AUTOCONFIG_FIXTURES_DIR` holds it. Otherwise it uses `autoconfig/monk-configured.xml`: the same

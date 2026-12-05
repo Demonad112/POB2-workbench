@@ -39,7 +39,6 @@ RUN find "${POB2_DIR}/src" "${POB2_DIR}/runtime/lua" \
 
 COPY autoconfig_engine.lua /app/autoconfig_engine.lua
 COPY headless_calc.lua /app/headless_calc.lua
-COPY native_analysis.lua autoconfig.lua groups_lib.lua /app/
 COPY server.py workbench_request.py workbench.lua warmup_build.xml /app/
 RUN for f in /app/*.lua; do luajit -bl "$f" > /dev/null || exit 1; done
 

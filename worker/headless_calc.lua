@@ -118,7 +118,6 @@ table.unpack = table.unpack or unpack
 local dkjson = require("dkjson")
 local here = scriptDir()
 local autoconfig = dofile(here .. "/autoconfig_engine.lua")
-local nativeAnalysis = dofile(here .. "/native_analysis.lua")
 local workbench = dofile(here .. "/workbench.lua")
 
 -- Native ConfigTab customModsList helper (replaces legacy build.configTab.input.customMods mutations)
@@ -173,8 +172,10 @@ local function collectDefences(out)
   }
 end
 
-local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff, includeGroups)
+local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff, includeGroups, overrides)
   loadXml(xmlPath)
+  -- Scenario (Go deeper): validated flat config overrides, applied to the active ConfigSet before evaluating.
+  local appliedOverrides = autoconfig.applyOverrides(overrides)
 
   local out = build.calcsTab.mainOutput or {}
   local baseCombined = numOrZero(out.CombinedDPS or out.TotalDPS)
@@ -286,12 +287,13 @@ local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff, includeGroup
     defences_live = defences,
     flasks_off_defences = flasksOffDefences,
     what_if_results = whatIfResults,
+    overrides_applied = next(appliedOverrides) and appliedOverrides or nil,
   })
 end
 
 -- Test-only fault injection. With POB2_FAULT_INJECTION=1 in the daemon's environment, a JSON request may carry
 -- "fault": {"point": "<name>", "at": N} to make the Nth pass through that named point throw (see faultPoint in
--- workbench.lua / autoconfig.lua / autoconfig_engine.lua). Without the variable the field is ignored, so production
+-- workbench.lua / autoconfig_engine.lua). Without the variable the field is ignored, so production
 -- requests can never arm it. Cleared after every request.
 local FAULTS_ENABLED = os.getenv("POB2_FAULT_INJECTION") == "1"
 
@@ -304,9 +306,8 @@ local function handleJsonRequest(req)
   local op = req.op or "calc"
   armFault(req)
   if op == "calc" then
-    return evaluateBuild(req.xml_path, req.what_if_path, req.include_flasks_off == true, req.include_groups ~= false)
-  elseif op == "native_analysis" then
-    return nativeAnalysis.run(readFile(req.xml_path), req.options or {})
+    return evaluateBuild(req.xml_path, req.what_if_path, req.include_flasks_off == true, req.include_groups ~= false,
+      req.overrides)
   elseif op == "workbench" then
     local request = assert(dkjson.decode(readFile(req.request_path)))
     local result = workbench.run(request, function() return autoconfig end)
@@ -383,13 +384,7 @@ if IS_DAEMON then
     end
   end
 else
-  local res
-  if os.getenv("POB2_ANALYSIS_PATH") then
-    local opts = assert(require("dkjson").decode(readFile(os.getenv("POB2_ANALYSIS_PATH"))))
-    res = nativeAnalysis.run(readFile(os.getenv("POB2_XML_PATH")), opts)
-  else
-    res = evaluateBuild(os.getenv("POB2_XML_PATH"), os.getenv("POB2_WHAT_IF_PATH"))
-  end
+  local res = evaluateBuild(os.getenv("POB2_XML_PATH"), os.getenv("POB2_WHAT_IF_PATH"))
   print("__POB2_JSON_START__")
   print(res)
 end

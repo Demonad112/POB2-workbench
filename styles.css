@@ -2829,3 +2829,29 @@ code {
 }
 .wb-delta-pos { color: #8ee0b2; font-weight: 600; }
 .wb-delta-neg { color: #f4a4a1; font-weight: 600; }
+
+/* Go deeper (Batch 3, outline §4): per-card Quick (WASM) -> In-depth (Lua) area. */
+.go-deeper { margin-top: 0.9rem; padding-top: 0.75rem; border-top: 1px solid var(--border-hairline); display: grid; gap: 0.5rem; }
+.gd-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.9rem; }
+.gd-scenario { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.8rem; color: var(--ink-muted); }
+.gd-scenario select, .gd-scenario input { background: var(--surface-raised); color: var(--ink-vellum); border: 1px solid var(--border-hairline); border-radius: 4px; padding: 0.25rem 0.4rem; font: inherit; }
+.gd-scenario input { width: 5.5rem; }
+.gd-status { font-size: 0.82rem; color: var(--ink-muted); min-height: 1.1em; }
+.gd-hint { color: var(--ink-subtle); }
+.gd-error { color: var(--signal-ember); }
+.gd-spinner { display: inline-block; width: 0.8em; height: 0.8em; border: 2px solid var(--border-brass); border-top-color: var(--accent-gold); border-radius: 50%; animation: gd-spin 0.9s linear infinite; vertical-align: -0.1em; }
+@keyframes gd-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .gd-spinner { animation: none; } }
+.gd-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; }
+.gd-cell { display: inline-flex; align-items: baseline; gap: 0.4rem; }
+.gd-k { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-muted); }
+.gd-cell strong { font-family: var(--font-mono); color: var(--ink-vellum); }
+.gd-label { font-size: 0.7rem; font-family: var(--font-mono); color: var(--ink-subtle); border: 1px solid var(--border-hairline); border-radius: 3px; padding: 0 0.3rem; }
+.gd-arrow { color: var(--accent-gold); }
+.gd-bar { height: 4px; background: var(--surface-raised); border-radius: 2px; overflow: hidden; }
+.gd-bar span { display: block; height: 100%; min-width: 2px; }
+.gd-bar .is-up { background: var(--signal-safe); }
+.gd-bar .is-down { background: var(--signal-ember); }
+.gd-bar .is-same { background: var(--signal-info); }
+.gd-line { margin: 0; font-size: 0.85rem; color: var(--ink-vellum); }
+.gd-banner { font-size: 0.8rem; color: var(--signal-warn); border: 1px solid var(--signal-warn); border-radius: 4px; padding: 0.35rem 0.55rem; }

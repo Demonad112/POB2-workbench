@@ -223,6 +223,7 @@
     renderTimeline();
     if (globalThis.PoB2ProgressionAdvisor) PoB2ProgressionAdvisor.onBuildLoaded(currentBuild);
     if (globalThis.PoB2AutoConfigUI) PoB2AutoConfigUI.onBuildLoaded(currentBuild);
+    if (globalThis.PoB2GoDeeper) PoB2GoDeeper.onBuildLoaded(currentBuild);
   }
 
   function renderWarnings() {
