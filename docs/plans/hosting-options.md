@@ -1,6 +1,6 @@
 # Hosting options for the native LuaJIT worker (worker/)
 
-Status: discussion output, 2026-12-05. Nothing deployed, no accounts created, no code changed.
+Status: discussion output plus local validation, 2026-12-05 (see §11). Nothing deployed, no accounts created, no code changed.
 Recommendation below is **proposed, not confirmed by the owner** (the final-pick question went unanswered).
 
 > **Superseded by Batch 1 (#18, c8b44a3):** the worker now ships a single PoB2 tree at `5b1fd93`. The second tree at `7d6f530` cited in §2.4 and §8.5 is gone, so the image is smaller and boots one daemon. The timings in §2.4 were measured before that change. Re-measure them per §8.
@@ -166,3 +166,94 @@ Run each on the same sample build with the same client timeout. Record for Railw
 ## 10. Unverified / not found
 
 Railway Free vCPU shared vs dedicated; Cloud Run pricing-page free-tier by region tier; Northflank free-project caps and overage; Zeabur runtime specs; IBM Code Engine free amounts and Lite eligibility; Leapcell Dockerfile and card; Scaleway (403); HF compute region, timeout and CORS; Render HTTP request timeout; Oracle card requirement. Each is tagged NF where it matters above.
+
+## 11. Validation (Batch 7, research half; 2026-12-05)
+
+Goal: cold first call ≤45 s, or a documented trade-off. Nothing was deployed and no account was created. Deploy steps for the winner: [hosting-setup.md](hosting-setup.md). Decision record: [ADR-0002](../adr/0002-worker-hosting.md) (Proposed).
+
+### 11.1 Method
+
+- Image: `worker/Dockerfile` at `main` (PoB2 `5b1fd93`), built with the sandbox workaround from `handoff-batch-4.md` (host clone instead of `git fetch`, proxy CA for apt). The workaround is not committed.
+- Run: `docker run -d --cpus=<N> --memory=<M>` on a 4-core, 16 GB Linux container; one run at a time, container removed after each.
+- Per run, a Python harness (stdlib, uncommitted) polls `GET /health` every 50 ms from `docker run`, then immediately POSTs `/api/calc` with `SAMPLE_XML` from `js/sample-build.js` (the "sample XML" in `tests/fixtures/README.md`). This is the page-load pattern: `/health` first, calc right after.
+- Then 7 more `/api/calc` calls, each with a different XML comment so none is a cache hit (**warm p50**), then one repeat (cache hit, ~2 ms in every run).
+- Peak memory: max of `docker stats --no-stream` `MemUsage`, sampled continuously (about 1 s per sample; excludes page cache). `OOMKilled` was `false` in every run.
+- Median of 3 runs for every row except the 0.1 CPU rows (see caveats).
+- Warm-before-bind variants are an **uncommitted** bind-mounted copy of `server.py` with an env switch just before `ThreadingHTTPServer(...)`:
+  - `base`: current behaviour (bind, then `warm_daemon` in a thread);
+  - `full`: `warm_daemon()` (boot + throwaway job) before the port binds;
+  - `boot`: `DAEMON.boot()` only, before bind;
+  - `nowarm`: `WARMUP=0` (the first request boots the daemon).
+
+### 11.2 Results (seconds; peak in MiB)
+
+"Health" = `docker run` to first `/health` 200. "First calc" = duration of the first `/api/calc`. "Total" = `docker run` to first calc finished (the number to compare with 45 s).
+
+| Limits (host class) | Variant | n | Health | First calc | **Total** | Warm p50 | Peak MiB |
+|---|---|---|---|---|---|---|---|
+| 1 CPU / 512 MB (Railway cap, Cloud Run 1 vCPU, the requested baseline) | base | 3 | 0.2 | 3.5 | **3.7** | 0.5 | 245 |
+| | full | 3 | 3.7 | 0.4 | 4.0 | 0.4 | 237 |
+| | boot | 3 | 2.3 | 1.6 | 3.9 | 0.4 | 251 |
+| | nowarm | 3 | 0.2 | 3.6 | 3.9 | 0.5 | 244 |
+| 2 CPU / 1 GB (HF Spaces class; Cloud Run 2 vCPU) | base | 3 | 0.2 | 3.4 | 3.6 | 0.4 | 240 |
+| | full | 3 | 3.7 | 0.4 | 4.0 | 0.4 | 242 |
+| | boot | 3 | 2.6 | 1.6 | 4.1 | 0.4 | 248 |
+| | nowarm | 3 | 0.2 | 3.2 | 3.4 | 0.4 | 245 |
+| 0.5 CPU / 1 GB (Northflank nf-compute-50) | base | 3 | 0.2 | 7.1 | **7.3** | 0.9 | 236 |
+| | full | 3 | 7.6 | 0.9 | 8.6 | 1.0 | 248 |
+| | boot | 3 | 5.3 | 4.1 | 9.5 | 1.1 | 239 |
+| | nowarm | 3 | 0.2 | 8.2 | 8.4 | 1.2 | 246 |
+| 0.25 CPU / 512 MB (no listed host; interpolation) | base | 3 | 0.3 | 15.9 | 16.2 | 2.2 | 242 |
+| | full | 3 | 17.4 | 2.0 | 19.1 | 2.1 | 235 |
+| | boot | 3 | 10.7 | 7.6 | 18.3 | 1.9 | 245 |
+| | nowarm | 3 | 0.4 | 15.9 | 16.3 | 2.1 | 246 |
+| 0.1 CPU / 512 MB (Render free, Koyeb free) | base | **1** | 0.9 | 44.6 | **45.5** | 5.2 | 238 |
+| | full | **1** | 42.7 | 5.2 | 47.9 | 5.2 | 244 |
+
+Fly shared-cpu-1x 512 MB was not run: its share is a burstable fraction of a core with no single `--cpus` equivalent. Place it between the 0.25 and 1 CPU rows.
+
+Earlier real-Render figure for comparison (§2.4, validation report §7): first `/api/calc` 49.5 s, workbench 48.5 s, warm 0.19-7 s, peak 262 MiB.
+
+### 11.3 Findings
+
+Facts:
+- At 1 CPU the full cold path (container start → first calc done) is **3.7 s**; at 0.5 CPU 7.3 s; at 0.25 CPU 16.2 s; at 0.1 CPU **45.5 s** (one run). The curve is close to inverse in CPU, as §5.1 predicted. The §3 estimates of "8-15 s" at 1 vCPU were pessimistic by about 2-4×.
+- Memory is flat: peak 235-251 MiB in all 18 rows (no OOM). That is ≈48% of 512 MB, so the Railway 0.5 GB cap has headroom for `/api/calc`. `/autoconfig/plan` and the workbench were **not** measured, and §2.4 saw 262 MiB for them.
+- **Warm-before-bind does not move the total.** `full` shifts the wait from `/api/calc` into `/health` (health 0.2 → 3.7 s, first calc 3.5 → 0.4 s at 1 CPU) and the total stays within -0.3 to +2.9 s of `base`, slightly worse at low CPU (+2.4 s at 0.1, +2.9 s at 0.25, +1.3 s at 0.5, +0.3 s at 1). `boot` (daemon only) is no better. `nowarm` ≈ `base`, so today's warm-up thread buys nothing for a client that calls `/api/calc` right after `/health`.
+
+Interpretation:
+- It helps only when the user's first call arrives later than the boot (a gap of 4 s at 1 CPU). That gap case was not measured separately. `full`'s 0.4 s first call is the upper bound of the gain, and `base` already captures it whenever the CPU is available during the gap.
+- The one place it matters is a host that withholds CPU outside requests (Cloud Run, request-based billing). Cloud Run allocates startup CPU until the instance is ready, so booting before bind is the safe pattern there. That is the only reason to keep the diff on hand (hosting-setup §8).
+- Railway at 1 vCPU clears 45 s with about 40 s to spare on this image. The provider's own wake-up (scheduling, image start, the possible 502) is not in these numbers. Render's wake was 11.7 s (§2.4), so budget ~15-20 s total on a host of this class. That is an estimate, not a measurement.
+
+### 11.4 Caveats
+
+- A local container is not the provider's hardware. `--cpus` is a CFS quota on a 4-core host: bursts at full core speed within each 100 ms window. A vendor "vCPU" may be a shared or throttled slice. The same method gave 45.5 s at 0.1 CPU where Render measured 49.5 s, so expect real hosts to be 5-10% slower at the low end.
+- Warm image and page cache (image already local); no pull, no scheduling, no network RTT from Calgary, no TLS. Provider wake time is excluded.
+- The **0.1 CPU rows are n=1** (owner asked to cut them to save time), so no median. The 45.5 s base row sits on the 45 s line: read it as "borderline fail", consistent with Render's real 49.5 s.
+- The three-run spreads at ≥0.25 CPU are tight (e.g. 0.25 CPU base: 15.9, 16.2, 16.6 s).
+- Cloud Run's request-based CPU throttling and Railway's credit burn were not simulated.
+- `docker stats` excludes page cache; the provider's memory meter may count it.
+
+### 11.5 Free-tier re-check (primary sources, 2026-12-05)
+
+| Host | Sleep | RAM / CPU | Limits | Card | Source |
+|---|---|---|---|---|---|
+| Render free | spins down after "15 minutes without receiving any inbound traffic"; spin-up "about one minute"; "might restart ... at any time" | "0.1 CPU / 512 MB RAM" | 750 instance hours per workspace per month | not stated explicitly | [docs](https://render.com/docs/free), [pricing](https://render.com/pricing) |
+| Railway Free | sleeps 5-10 min after last **outbound** traffic; "traffic that reaches your service will keep it awake"; first request "may return a 502 Bad Gateway" | up to 1 vCPU / 0.5 GB per service, 3 services | "$5 of resource usage each month"; at zero "services stop until the next billing cycle" | none ("no credit card required") | [free plan](https://docs.railway.com/pricing/free-plan), [serverless](https://docs.railway.com/deployments/serverless), [changelog 2026-12-04](https://railway.com/changelog/2026-12-04-free-plan-5-dollars) |
+| Cloud Run | scale to zero | min 512 MiB on 2nd gen; 1 vCPU up to 4 GiB | 2M requests, 180,000 vCPU-s, 360,000 GiB-s, 1 GB NA egress per month | "A Google Cloud billing account is required"; free tier "has no end date", 30 days' notice of change | [free tier](https://docs.cloud.google.com/free/docs/gcp-free-tier), [CPU](https://docs.cloud.google.com/run/docs/configuring/cpu), [memory](https://docs.cloud.google.com/run/docs/configuring/memory-limits) |
+| Fly.io | machines auto-stop | smallest always-on machine is $2.19/month (shared-cpu-1x 256 MB) | free plan: $1 credit that lapses in 7 days without a card; $5/month with one; at the $5 "your organization moves to Pay As You Go" | required for the $5; org-wide card on file per pricing page | [free plan](https://docs.fly.io/about/free-trial), [pricing](https://docs.fly.io/about/pricing) |
+| Koyeb | "scale down to zero ... for 1 hour" | "512MB of RAM, 0.1 vCPU", Frankfurt or Washington | one free instance per organization | "require a credit card", $29 pre-auth hold | [instances](https://www.koyeb.com/docs/reference/instances), [FAQ](https://www.koyeb.com/docs/faqs/pricing) |
+| Northflank Sandbox | "Always on, no sleeping" | "Up to $20/mo of resources"; compute "Limited" | 2 services, 2 jobs, 1 database | "A valid payment method is required"; overage at the cap: not found | [pricing](https://northflank.com/pricing) |
+
+Changes against §2: none that move the ranking. Details added: Fly's smallest always-on machine ($2.19/month) and its page-to-page card wording conflict; Cloud Run's 512 MiB floor for second-generation. Keep-alive/ping policy: **not found** on any of these pages (Railway's AUP bars "evading usage or billing limits" and is silent on pings). The Cloud Run pricing page returned no content to the fetcher, so free tier by region tier is still NF (§10).
+
+### 11.6 Ranked recommendation
+
+1. **Railway Free.** Measured 3.7 s total at its 1 vCPU / 0.5 GB cap (≈40 s margin), 245 MiB peak (≈48% of 0.5 GB), no card, stop-not-bill at $5. Wins because it is the only candidate that clears 45 s with room **and** satisfies the owner's card rule **and** can't surprise-bill. Accept: Railway-picked region, a possible 502 on first wake (client retry), a free plan that changed yesterday, and an unmeasured credit burn.
+2. **Google Cloud Run (us-west1), fallback.** Same CPU class gives the same ~4 s. Terms are the most stable (30 days' notice), and the spend cap is real, but it needs a billing account and the warm-before-bind patch (§11.3), and the cap lags.
+3. **Northflank Sandbox.** Always on, no cold start at all, and 8.4 s even if it runs at 0.5 CPU on a restart. Held back by the card and by overage behaviour that no page states. Test before relying on it.
+4. **Render free (current).** 45.5 s local and 49.5 s measured on Render: fails the goal. With a ~90 s client timeout and a progress message it is usable as the rollback host only. Keep-warm would use 744 of 750 hours and doesn't survive a restart.
+5. Not recommended: Fly and Azure (auto pay-as-you-go), Koyeb (card, same 0.1 CPU as Render), HF (paid Docker), per §4.
+
+If Railway's real first-wake exceeds 45 s when measured with the hosting-setup §9 procedure, the accepted trade-off is: keep the 90 s Go-deeper timeout, show the "waking" progress message, and fall back to Cloud Run.
