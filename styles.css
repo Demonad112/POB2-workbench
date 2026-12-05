@@ -2855,3 +2855,13 @@ code {
 .gd-bar .is-same { background: var(--signal-info); }
 .gd-line { margin: 0; font-size: 0.85rem; color: var(--ink-vellum); }
 .gd-banner { font-size: 0.8rem; color: var(--signal-warn); border: 1px solid var(--signal-warn); border-radius: 4px; padding: 0.35rem 0.55rem; }
+
+/* Level toggle + layered cards (Batch 4) */
+.gd-scenario[hidden] { display: none; }
+.level-switch { margin-left: auto; }
+.card-layers { display: grid; gap: 0.4rem; margin: 0.5rem 0 0.75rem; }
+.layer-insight { margin: 0; font-size: 0.9rem; color: var(--ink-vellum); }
+.layer { border: 1px solid var(--border-hairline); border-radius: 4px; padding: 0.3rem 0.6rem; font-size: 0.82rem; color: var(--ink-muted); }
+.layer summary { cursor: pointer; font-weight: 600; }
+.layer p { margin: 0.4rem 0 0.2rem; }
+.gloss-chip { border-bottom: 1px dotted currentColor; cursor: help; text-decoration: none; padding: 0 0.2rem; border-radius: 3px; background: var(--surface-raised); }

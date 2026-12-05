@@ -343,6 +343,8 @@ test('Go deeper click shows the In-depth value, and it matches Lua parity on a f
     }
     assert.deepEqual(bodies.map((b) => b.overrides), [{}, {}], 'saved-config runs send no overrides');
 
+    // The Scenario controls are Advanced-only (Batch 4); Quick/In-depth ran above at the default level.
+    await app.evaluate(() => window.PoB2Levels.set('advanced'));
     // The Scenario dropdown and enemy level reach the request as PoB-native overrides.
     const ehp = app.locator('[data-go-deeper="ehp"]');
     await ehp.locator('[data-gd-boss]').selectOption('Pinnacle');
@@ -352,5 +354,39 @@ test('Go deeper click shows the In-depth value, and it matches Lua parity on a f
     assert.deepEqual(bodies.at(-1).overrides, { enemyIsBoss: 'Pinnacle', enemyLevel: 83 });
   } finally {
     await app.close();
+  }
+});
+
+test('Level toggle changes which layers are open, gates scenario controls, and survives a reload', { timeout: CALC_TIMEOUT_MS }, async () => {
+  const ctx = await browser.newContext();
+  const app = await ctx.newPage();
+  app.setDefaultTimeout(CALC_TIMEOUT_MS);
+  const state = () => app.evaluate(() => ({
+    level: document.documentElement.dataset.level,
+    why: document.querySelector('details[data-layer="why"]').open,
+    math: document.querySelector('details[data-layer="math"]').open,
+    scenario: !document.querySelector('[data-go-deeper="ehp"] .gd-scenario').hidden,
+  }));
+  try {
+    await app.goto(`${baseUrl}/index.html`);
+    await app.evaluate(() => {
+      document.getElementById('codeInput').value = window.PoB2SampleBuild.xml;
+      document.getElementById('btnDecode').click();
+    });
+    await app.locator('[data-go-deeper="ehp"]').waitFor();
+    assert.deepEqual(await state(), { level: 'beginner', why: false, math: false, scenario: false });
+    await app.locator('[data-level-btn="intermediate"]').click();
+    assert.deepEqual(await state(), { level: 'intermediate', why: true, math: false, scenario: false });
+    await app.locator('[data-level-btn="advanced"]').click();
+    assert.deepEqual(await state(), { level: 'advanced', why: true, math: true, scenario: true });
+    await app.reload();
+    await app.evaluate(() => {
+      document.getElementById('codeInput').value = window.PoB2SampleBuild.xml;
+      document.getElementById('btnDecode').click();
+    });
+    await app.locator('[data-go-deeper="ehp"]').waitFor();
+    assert.deepEqual(await state(), { level: 'advanced', why: true, math: true, scenario: true });
+  } finally {
+    await ctx.close();
   }
 });
