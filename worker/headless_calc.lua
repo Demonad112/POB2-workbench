@@ -194,6 +194,7 @@ local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff, includeGroup
         local skillName = (active.activeEffect and active.activeEffect.grantedEffect and active.activeEffect.grantedEffect.name) or sg.label or ("Group " .. idx)
         groups[#groups + 1] = {
           group = idx,
+          xml_index = autoconfig.xmlGroupIndex(sg),
           active = aIdx,
           sub_count = #sg.displaySkillList,
           skill = tostring(skillName),

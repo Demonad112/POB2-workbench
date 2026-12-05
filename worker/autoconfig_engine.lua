@@ -191,6 +191,35 @@ local function extractDefences(out)
   }
 end
 
+-- Socket groups in XML (<Skill>) order, recorded after every SkillsTab:Load. PoB folds or drops groups on its first
+-- calc, so a live socketGroupList index is not the decoder's group number; xmlGroupIndex maps one onto the other by
+-- identity (as groups_lib.lua does). The hook is installed once per Lua state and kept on the class, so loads made
+-- by other modules (workbench.lua, groups_lib.lua wrap and restore Load around it) are recorded too.
+do
+  local skills = common and common.classes and common.classes.SkillsTab
+  if skills and not skills.__pob2XmlCapture then
+    local load = skills.Load
+    skills.__pob2XmlGroups = {}
+    skills.Load = function(self, ...)
+      local result = load(self, ...)
+      local list = {}
+      for i, sg in ipairs(self.socketGroupList or {}) do list[i] = sg end
+      skills.__pob2XmlGroups = list
+      return result
+    end
+    skills.__pob2XmlCapture = true
+  end
+end
+
+-- The decoder (XML-order) number of a live socket group, or nil for a group PoB added after load.
+function M.xmlGroupIndex(sg)
+  local skills = common and common.classes and common.classes.SkillsTab
+  for i, g in ipairs(skills and skills.__pob2XmlGroups or {}) do
+    if g == sg then return i end
+  end
+  return nil
+end
+
 local function extractActiveGroups()
   local groups = {}
   local socketGroups = build.skillsTab and build.skillsTab.socketGroupList or {}
@@ -205,6 +234,7 @@ local function extractActiveGroups()
       local skillName = (ge and ge.name) or sg.label or ("Group " .. idx)
       groups[#groups + 1] = {
         group = idx,
+        xml_index = M.xmlGroupIndex(sg),
         skill = tostring(skillName),
         include_in_full_dps = sg.includeInFullDPS == true,
         is_main = (idx == build.mainSocketGroup),
@@ -1836,30 +1866,41 @@ function M.apply(opts)
     }
     if prof.id == targetProfile then
       selectedSetId = cs.id
-    end
-    if opts.apply_all_profiles or prof.id == targetProfile then
+    elseif opts.apply_all_profiles then
       ct:SetActiveConfigSet(cs.id, false, true)
       recalcFrame()
       profileOutputs[prof.id] = {
         config_set_id = cs.id,
         title = cs.title,
         summary = snapshotSummary(build.calcsTab.mainOutput),
-        groups = (prof.id == targetProfile) and extractActiveGroups() or nil,
       }
     end
   end
 
-  -- Leave selected profile active and return full active groups + defences
+  -- Leave selected profile active. Its recalc and group extraction run once, here, and feed both its
+  -- profile_outputs entry and the top-level result (they used to run twice: group extraction is the
+  -- costliest step on a heavy build).
   ct:SetActiveConfigSet(selectedSetId, false, true)
   recalcFrame()
+  local summary = snapshotSummary(build.calcsTab.mainOutput)
+  local groups = extractActiveGroups()
+  if selectedSetId ~= importedId then
+    local cs = ct.configSets[selectedSetId]
+    profileOutputs[targetProfile] = {
+      config_set_id = selectedSetId,
+      title = cs and cs.title,
+      summary = summary,
+      groups = groups,
+    }
+  end
 
   return {
     active_profile = targetProfile,
     active_config_set_id = selectedSetId,
     imported_preserved = (ct.configSets[1] ~= nil),
     config_sets = createdSets,
-    summary = snapshotSummary(build.calcsTab.mainOutput),
-    groups = extractActiveGroups(),
+    summary = summary,
+    groups = groups,
     defences_live = extractDefences(build.calcsTab.mainOutput),
     profile_outputs = profileOutputs,
     full_dps_audit = planRes.full_dps_audit,
