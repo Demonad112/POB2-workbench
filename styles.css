@@ -2853,6 +2853,8 @@ code {
 .gd-bar .is-down { background: var(--signal-ember); }
 .gd-bar .is-same { background: var(--signal-info); }
 .gd-line { margin: 0; font-size: 0.85rem; color: var(--ink-vellum); }
+.gd-why { margin: 0.25rem 0 0; font-size: 0.8rem; color: var(--ink-vellum); opacity: 0.85; }
+.gd-why:empty { display: none; }
 .gd-banner { font-size: 0.8rem; color: var(--signal-warn); border: 1px solid var(--signal-warn); border-radius: 4px; padding: 0.35rem 0.55rem; }
 
 /* Level toggle + layered cards (Batch 4) */

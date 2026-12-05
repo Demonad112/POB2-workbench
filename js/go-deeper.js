@@ -141,6 +141,50 @@
     return `The Lua engine differs from the quick estimate by ${signedPct(p)} ${card.noun}.`;
   }
 
+  // Batch 14: plain-words reason for a Quick -> In-depth change. Only states what the two calcs and the chosen scenario show.
+  const MOVER_LABELS = {
+    Life: 'Life', EnergyShield: 'Energy Shield', TotalEHP: 'Total EHP',
+    PhysicalMaximumHitTaken: 'Physical max hit', FireMaximumHitTaken: 'Fire max hit', ColdMaximumHitTaken: 'Cold max hit',
+    LightningMaximumHitTaken: 'Lightning max hit', ChaosMaximumHitTaken: 'Chaos max hit',
+  };
+  const MOVER_MIN_PCT = 0.5;
+
+  function biggestMover(quickCalc, deepCalc) {
+    const q = (quickCalc && quickCalc.defences_live) || {};
+    const d = (deepCalc && deepCalc.defences_live) || {};
+    let best = null;
+    Object.keys(MOVER_LABELS).forEach((k) => {
+      if (k === 'TotalEHP') return;
+      const p = pct(num(q[k]), num(d[k]));
+      if (p !== null && Math.abs(p) >= MOVER_MIN_PCT && (!best || Math.abs(p) > Math.abs(best.p))) best = { label: MOVER_LABELS[k], p };
+    });
+    return best;
+  }
+
+  function settingsWords(overrides) {
+    const o = overrides || {};
+    const parts = [];
+    if (o.enemyIsBoss) parts.push(BOSS_LABELS[o.enemyIsBoss] || o.enemyIsBoss);
+    if (o.enemyLevel) parts.push(`enemy level ${o.enemyLevel}`);
+    const res = ['enemyFireResist', 'enemyColdResist', 'enemyLightningResist', 'enemyChaosResist'].filter((k) => o[k] !== undefined);
+    if (res.length) parts.push(`enemy resistances set to ${[...new Set(res.map((k) => o[k]))].join('/')}%`);
+    return parts.join(', ');
+  }
+
+  function whyChanged(card, quickCalc, deepCalc, overrides) {
+    const p = pct(card.pick(quickCalc), card.pick(deepCalc));
+    if (p === null || Math.abs(p) <= PARITY_PCT) return '';
+    const settings = settingsWords(overrides);
+    const mover = card.noun === 'EHP' ? biggestMover(quickCalc, deepCalc) : null;
+    const moverText = mover ? ` Biggest mover: ${mover.label} ${signedPct(mover.p)}.` : '';
+    if (settings) {
+      return card.noun === 'EHP'
+        ? `Why: the scenario you picked (${settings}) changes what PoB assumes the enemy hits you with.${moverText}`
+        : `Why: the scenario you picked (${settings}) changes how much of your damage gets through; PoB applies those enemy settings to every hit.`;
+    }
+    return `Why: the quick estimate and the Lua engine disagree on this build, so trust the Lua number.${moverText || ' No single defence stat explains it.'}`;
+  }
+
   function capital(s) {
     return s ? s[0].toUpperCase() + s.slice(1) : s;
   }
@@ -169,6 +213,7 @@
           </div>
           <div class="gd-bar" aria-hidden="true"><span data-gd-bar></span></div>
           <p class="gd-line" data-gd-line></p>
+          <p class="gd-why" data-gd-why></p>
         </div>
       </div>`;
   }
@@ -370,8 +415,10 @@
     state[key] = { controller, ticker: t };
 
     // Quick (WASM) first if it isn't there yet, so a Lua failure still leaves the Quick number on the card.
+    let quickCalc = null;
     const quickRun = quick().then((calc) => {
       if (myBuild !== build) return null;
+      quickCalc = calc;
       const q = card.pick(calc, myBuild);
       showQuick(root, card, q, calc && calc.pob2_commit);
       return q;
@@ -388,6 +435,7 @@
       root.querySelector('[data-gd-deep]').textContent = fmt(deep);
       root.querySelector('[data-gd-deep-label]').textContent = `Lua · ${rev}`;
       root.querySelector('[data-gd-line]').textContent = deltaLine(card, q, deep, overrides);
+      root.querySelector('[data-gd-why]').textContent = whyChanged(card, quickCalc, deepCalc, overrides);
       const p = pct(q, deep);
       const bar = root.querySelector('[data-gd-bar]');
       bar.style.width = `${Math.min(100, Math.abs(p || 0))}%`;
@@ -743,7 +791,7 @@
   }
   global.PoB2GoDeeper = {
     onBuildLoaded, run, offerRankCheck, runRankCheck, runConfigPlan,
-    explainRanking, summarisePlan, waitEstimate, _deltaLine: deltaLine, _mainSkillDps: mainSkillDps,
+    explainRanking, summarisePlan, waitEstimate, _deltaLine: deltaLine, _mainSkillDps: mainSkillDps, whyChanged,
   };
-  if (typeof module !== 'undefined' && module.exports) module.exports = { explainRanking, summarisePlan, PRESETS, waitEstimate, enginePhase };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { explainRanking, summarisePlan, PRESETS, waitEstimate, enginePhase, whyChanged, CARDS };
 })(typeof window !== 'undefined' ? window : globalThis);
