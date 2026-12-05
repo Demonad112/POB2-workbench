@@ -20,6 +20,8 @@
 
 ## Batches
 
+**Status (2026-12-05):** Batches 9, 10, 12 and 13 are merged (PRs #30, #32, #33, #35); Batch 11 was skipped by the owner. Open items are tracked in `handoff-next.md`.
+
 | # | Batch | Handoff items | Done when |
 |---|---|---|---|
 | **9** | Render on free: config in git + a wake-aware Lua path | 7 | `render.yaml` committed. `/health` reports `warmup` and `recent` and isn't access-logged. The page pre-wakes on intent (Intermediate/Advanced, hover/focus on Go deeper). Go deeper shows the real phase and a measured estimate. The Render URL is defined once (`PoB2LiveEngine.HOSTED_RENDER_ENDPOINT`) |
