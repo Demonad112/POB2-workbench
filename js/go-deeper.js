@@ -1,6 +1,9 @@
 /* Go deeper (outline §4, D15/D22): per-card opt-in Lua run for the EHP and skill DPS cards.
    Quick = in-browser WASM calc; In-depth = the native Lua worker's /api/calc under the chosen Scenario
-   (PoB-native enemyIsBoss + enemyLevel overrides, validated by autoconfig_engine.lua). Both use PoB2 rev 5b1fd93. */
+   (PoB-native enemyIsBoss + enemyLevel overrides, validated by autoconfig_engine.lua). Both use PoB2 rev 5b1fd93.
+   Batch 6 (D13): the ranking check re-runs WASM's top support picks in the workbench `compare` op and explains, in
+   plain words, where Lua agrees or reorders them; the autoconfig plan (Lua-only) is offered as Go deeper on the
+   Configuration Review card. Every Lua call shares the same wake/retry pattern inside the ~90 s budget. */
 (function (global) {
   'use strict';
 
@@ -208,12 +211,13 @@
 
   // A sleeping host answers its wake-up requests with a bare 502 (no CORS headers), which the browser reports as a
   // network error. Treat those as "waking" and retry inside one ~90 s budget (outline §5) before giving up.
-  async function deepCalcWithWake(xml, overrides, signal, onWaking) {
+  // call(timeoutMs) issues one request; every Go deeper Lua call goes through here.
+  async function withWake(call, signal, onWaking) {
     const budget = global.PoB2LiveEngine.GO_DEEPER_TIMEOUT_MS || 90000;
     const deadline = Date.now() + budget;
     for (;;) {
       try {
-        return await global.PoB2LiveEngine.runDeepCalc(xml, overrides, { signal, timeoutMs: Math.max(1000, deadline - Date.now()) });
+        return await call(Math.max(1000, deadline - Date.now()));
       } catch (err) {
         if (signal.aborted || !isNetworkError(err)) throw err;
         if (Date.now() + 5000 >= deadline) throw new Error(`Worker request timed out after ${Math.round(budget / 1000)}s`);
@@ -222,6 +226,27 @@
         if (signal.aborted) throw err;
       }
     }
+  }
+
+  function deepCalcWithWake(xml, overrides, signal, onWaking) {
+    return withWake((timeoutMs) => global.PoB2LiveEngine.runDeepCalc(xml, overrides, { signal, timeoutMs }), signal, onWaking);
+  }
+
+  function deepRequestWithWake(path, body, signal, onWaking) {
+    return withWake((timeoutMs) => global.PoB2LiveEngine.runDeepRequest(path, body, { signal, timeoutMs }), signal, onWaking);
+  }
+
+  // Progress ticker shared by the Batch 6 areas: returns { setWaking, stop }.
+  function ticker(status, what) {
+    const started = Date.now();
+    let waking = false;
+    const tick = () => {
+      const s = Math.round((Date.now() - started) / 1000);
+      status.innerHTML = `<span class="gd-spinner" aria-hidden="true"></span> ${waking ? 'Waking the Lua engine, retrying…' : esc(what)} ${s} s <span class="gd-hint">(usually about 45 s; the first run after the engine has been idle can take up to 90 s)</span>`;
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
+    return { setWaking: () => { waking = true; tick(); }, stop: () => clearInterval(timer) };
   }
 
   async function run(key) {
@@ -300,13 +325,327 @@
     }
   }
 
+
+  // ---------- Batch 6: ranking check (WASM support_ranker -> Lua workbench compare) ----------
+
+  const RANK_TOP = 5;
+  const CLOSE_PCT = 1; // Lua DPS gains within 1 point of each other are a near-tie
+
+  function ordinal(i) {
+    return `#${i + 1}`;
+  }
+
+  /* Plain-words verdict on two orderings of the same picks.
+     wasm: [{ name, pct }] in WASM order. lua: { [name]: { pct } | { error } }. Returns { verdict, line, rows, notes }. */
+  function explainRanking(wasm, lua, ctx = {}) {
+    const tested = wasm.filter((w) => lua[w.name] && Number.isFinite(lua[w.name].pct));
+    const luaOrder = tested.slice().sort((a, b) => lua[b.name].pct - lua[a.name].pct || wasm.indexOf(a) - wasm.indexOf(b));
+    const wasmOrder = tested; // already in WASM order
+    const luaRank = new Map(luaOrder.map((w, i) => [w.name, i]));
+    const wasmRank = new Map(wasmOrder.map((w, i) => [w.name, i]));
+    const rows = wasm.map((w) => {
+      const l = lua[w.name];
+      if (!l || !Number.isFinite(l.pct)) {
+        return { name: w.name, wasmPct: w.pct, luaPct: null, wasmRank: null, luaRank: null, move: 'untested', note: (l && l.error) || 'Lua could not test it' };
+      }
+      const wr = wasmRank.get(w.name);
+      const lr = luaRank.get(w.name);
+      return { name: w.name, wasmPct: w.pct, luaPct: l.pct, wasmRank: wr, luaRank: lr, move: lr < wr ? 'up' : lr > wr ? 'down' : 'same' };
+    });
+    const scenario = ctx.scenario ? `${capital(ctx.scenario)}: ` : '';
+    const notes = [];
+    let verdict;
+    let line;
+    if (tested.length < 2) {
+      verdict = 'untested';
+      line = tested.length ? `${scenario}Lua could test only ${tested[0].name}, so there's no order to check.` : `${scenario}Lua couldn't test any of these picks.`;
+    } else {
+      const moved = luaOrder.filter((w, i) => wasmOrder[i] !== w);
+      if (!moved.length) {
+        verdict = 'confirmed';
+        line = `${scenario}Lua confirms all ${tested.length} picks in the same order. Top pick: ${luaOrder[0].name}.`;
+      } else if (luaOrder[0] === wasmOrder[0]) {
+        verdict = 'reordered';
+        const pair = moved.length === 2 && luaRank.get(moved[0].name) === wasmRank.get(moved[1].name);
+        line = pair
+          ? `${scenario}Top pick holds (${luaOrder[0].name}); ${ordinal(wasmRank.get(moved[1].name))} and ${ordinal(wasmRank.get(moved[0].name))} swap.`
+          : `${scenario}Top pick holds (${luaOrder[0].name}); the rest reorder: ${moved.map((w) => `${w.name} ${ordinal(wasmRank.get(w.name))} → ${ordinal(luaRank.get(w.name))}`).join(', ')}.`;
+      } else {
+        verdict = 'new_top';
+        line = `${scenario}Lua puts ${luaOrder[0].name} first (the quick ranking had it ${ordinal(wasmRank.get(luaOrder[0].name))}); ${wasmOrder[0].name} drops to ${ordinal(luaRank.get(wasmOrder[0].name))}.`;
+      }
+      // Close calls: a swap between picks Lua scores within 1 point is a near-tie, not a real disagreement.
+      for (let i = 0; i + 1 < luaOrder.length; i++) {
+        const a = luaOrder[i];
+        const b = luaOrder[i + 1];
+        if (Math.abs(lua[a.name].pct - lua[b.name].pct) < CLOSE_PCT && wasmRank.get(a.name) > wasmRank.get(b.name)) {
+          notes.push(`${a.name} and ${b.name} are within ${CLOSE_PCT}% of each other in Lua, so their order is close to a tie.`);
+        }
+      }
+    }
+    rows.filter((r) => r.move === 'untested').forEach((r) => notes.push(`Lua couldn't test ${r.name}: ${r.note}.`.replace(/\.\.$/, '.')));
+    if (ctx.replaced) {
+      notes.push(`Why the numbers differ: the quick ranking adds each support as an extra gem; Lua swaps it in for ${ctx.replaced} and runs full PoB. Compare the order, not the % values.`);
+    }
+    return { verdict, line, rows, notes };
+  }
+
+  let rankData = null;
+  let rankPicks = [];
+
+  function rankAreaHtml() {
+    return `
+      <div class="go-deeper" data-go-deeper="rank">
+        <div class="gd-controls">
+          <button type="button" class="btn btn-secondary btn-sm" data-gd-run>Go deeper: check this ranking in Lua (~45 s)</button>
+          <label class="gd-scenario">Scenario
+            <select data-gd-boss aria-label="Ranking check scenario">
+              <option value="">Build's saved config</option>
+              <option value="None">No boss</option>
+              <option value="Boss">Standard boss</option>
+              <option value="Pinnacle">Pinnacle boss</option>
+              <option value="Uber">Uber Pinnacle boss</option>
+            </select>
+          </label>
+        </div>
+        <div class="gd-status" data-gd-status role="status" aria-live="polite"></div>
+        <div class="gd-result" data-gd-result hidden>
+          <p class="gd-line" data-gd-line></p>
+          <div class="table-scroll"><table class="data-table gd-rank-table">
+            <thead><tr><th>Pick</th><th class="num">Quick <span class="gd-label" data-gd-quick-label></span></th><th class="num">In-depth <span class="gd-label" data-gd-deep-label></span></th><th>Lua says</th></tr></thead>
+            <tbody data-gd-rank-rows></tbody>
+          </table></div>
+          <ul class="gd-notes" data-gd-notes></ul>
+        </div>
+      </div>`;
+  }
+
+  function offerRankCheck(data, picks) {
+    const out = document.getElementById('advisorSupportsOutput');
+    if (!out) return;
+    let root = document.querySelector('[data-go-deeper="rank"]');
+    if (!root) {
+      out.insertAdjacentHTML('afterend', rankAreaHtml());
+      root = document.querySelector('[data-go-deeper="rank"]');
+      root.querySelector('[data-gd-run]').addEventListener('click', runRankCheck);
+      applyLevel();
+    }
+    if (data !== rankData) {
+      stop('rank');
+      root.querySelector('[data-gd-result]').hidden = true;
+      root.querySelector('[data-gd-status]').innerHTML = '';
+      root.querySelector('[data-gd-run]').disabled = false;
+    }
+    rankData = data;
+    rankPicks = (picks || []).slice(0, RANK_TOP).map((p) => ({ name: p.name, pct: Number(p.dps_delta_pct) }));
+    root.hidden = rankPicks.length < 2;
+  }
+
+  function signedPts(v) {
+    return v === null || v === undefined ? '—' : signedPct(v);
+  }
+
+  async function runRankCheck() {
+    const root = document.querySelector('[data-go-deeper="rank"]');
+    if (!root || !build || !build.raw_xml || rankPicks.length < 2) return;
+    stop('rank');
+    const myBuild = build;
+    const myData = rankData;
+    const picks = rankPicks.slice();
+    const boss = isAdvanced() ? root.querySelector('[data-gd-boss]').value : '';
+    const btn = root.querySelector('[data-gd-run]');
+    const status = root.querySelector('[data-gd-status]');
+    const controller = new AbortController();
+    const signal = controller.signal;
+    btn.disabled = true;
+    const t = ticker(status, 'Re-running the top picks in full PoB (Lua)…');
+    state.rank = { controller, timer: null };
+    const call = (body) => deepRequestWithWake('/api/workbench', { ...body, xml: myBuild.raw_xml }, signal, t.setWaking);
+    try {
+      const review = await call({ operation: 'review' });
+      const groups = review.groups || [];
+      const mainGroup = review.baseline && review.baseline.main_group;
+      const group = groups.find((g) => myData.socket_group != null && g.xml_index === myData.socket_group) || groups.find((g) => g.group === mainGroup);
+      if (!group || group.group !== mainGroup) throw new Error('RANK_SCOPE: the Lua check covers the main skill group only.');
+      const supports = (group.supports || []).filter((g) => g.enabled);
+      if (!supports.length) throw new Error('RANK_SCOPE: this skill has no support for Lua to swap, so it cannot check the ranking.');
+      const replaced = supports[supports.length - 1];
+      const options = await call({ operation: 'support_options', group: group.group, position: replaced.id });
+      const byName = new Map((options.candidates || []).map((c) => [String(c.name).toLowerCase(), c.id]));
+      const lua = {};
+      const edits = [];
+      const names = [];
+      picks.forEach((p) => {
+        const id = byName.get(p.name.toLowerCase());
+        if (id) { edits.push({ kind: 'support', group: group.group, position: replaced.id, id }); names.push(p.name); }
+        else lua[p.name] = { error: `it can't replace ${replaced.name} in this group` };
+      });
+      if (edits.length) {
+        const overlay = boss ? { enemyIsBoss: boss } : {};
+        const cmp = await call({ operation: 'compare', profiles: { mapping: {}, boss: overlay }, candidates: edits });
+        const base = (cmp.baselines && cmp.baselines.boss) || {};
+        const metric = Number(base.CombinedDPS) > 0 ? 'CombinedDPS' : 'FullDPS';
+        (cmp.results || []).forEach((row) => {
+          const name = names[row.index - 1];
+          const trial = row.profiles && row.profiles.boss;
+          const d = trial && Number(trial.delta && trial.delta[metric]);
+          lua[name] = Number.isFinite(d) && Number(base[metric]) > 0 ? { pct: (d / Number(base[metric])) * 100 } : { error: row.error || 'no result' };
+        });
+        root.dataset.luaRev = cmp.pob_commit ? String(cmp.pob_commit).slice(0, 7) : DEFAULT_REV;
+      }
+      if (myBuild !== build || myData !== rankData) return;
+      const ex = explainRanking(picks, lua, { scenario: boss ? scenarioWords({ enemyIsBoss: boss }) : '', replaced: replaced.name });
+      renderRankResult(root, ex);
+      status.innerHTML = '';
+    } catch (err) {
+      if (myBuild !== build || signal.aborted) return;
+      const msg = String((err && err.message) || err);
+      status.innerHTML = /^RANK_SCOPE:/.test(msg)
+        ? `<span class="gd-error">${esc(msg.replace(/^RANK_SCOPE:\s*/, '').replace(/^./, (c) => c.toUpperCase()))}</span>`
+        : `<span class="gd-error">${esc(plainError(err))}</span> <button type="button" class="btn btn-ghost btn-sm" data-gd-retry>Retry</button>`;
+      const retry = status.querySelector('[data-gd-retry]');
+      if (retry) retry.addEventListener('click', runRankCheck);
+    } finally {
+      t.stop();
+      if (state.rank && state.rank.controller === controller) delete state.rank;
+      if (myBuild === build) btn.disabled = false;
+    }
+  }
+
+  function renderRankResult(root, ex) {
+    const moveText = { same: '= same place', up: '↑ moves up', down: '↓ moves down', untested: '— not tested' };
+    root.querySelector('[data-gd-result]').hidden = false;
+    root.dataset.verdict = ex.verdict;
+    root.querySelector('[data-gd-line]').textContent = ex.line;
+    root.querySelector('[data-gd-quick-label]').textContent = `WASM · ${wasmRev()}`;
+    root.querySelector('[data-gd-deep-label]').textContent = `Lua · ${root.dataset.luaRev || DEFAULT_REV}`;
+    root.querySelector('[data-gd-rank-rows]').innerHTML = ex.rows.map((r) => `
+      <tr data-move="${r.move}"><th scope="row">${esc(r.name)}</th>
+        <td class="num">${r.wasmRank === null ? '—' : ordinal(r.wasmRank)} <small>${esc(signedPts(r.wasmPct))}</small></td>
+        <td class="num">${r.luaRank === null ? '—' : ordinal(r.luaRank)} <small>${esc(signedPts(r.luaPct))}</small></td>
+        <td class="gd-move is-${r.move}">${moveText[r.move]}</td></tr>`).join('');
+    root.querySelector('[data-gd-notes]').innerHTML = ex.notes.map((n) => `<li>${esc(n)}</li>`).join('');
+  }
+
+  // ---------- Batch 6: autoconfig plan as Go deeper (Lua-only, D13) ----------
+
+  const CHANGE_STATUSES = new Set(['enable', 'disable', 'set-value']);
+
+  function sameValue(a, b) {
+    return a !== undefined && b !== undefined && String(a) === String(b);
+  }
+
+  // Per profile: settings the plan would change from the saved config, and saved settings it strips.
+  function summarisePlan(plan) {
+    const profiles = (plan && plan.profiles) || [];
+    const rows = profiles.map((p) => {
+      const decisions = Object.values(p.decisions || {});
+      const changes = decisions.filter((d) => CHANGE_STATUSES.has(d.status)
+        && !(d.status === 'set-value' && sameValue(d.value, d.imported_value))
+        && !(d.status === 'disable' && (d.imported_value === undefined || d.imported_value === false)));
+      return {
+        id: p.id,
+        title: String(p.title || p.id).replace(/^AutoConfig\s*[—-]\s*/, ''),
+        changes: changes.length,
+        examples: changes.slice(0, 2).map((d) => d.label || d.var),
+        stripped: (p.conflicts || []).length,
+        checked: decisions.length,
+      };
+    });
+    const checked = rows.length ? Math.max(...rows.map((r) => r.checked)) : 0;
+    const ranked = rows.slice().sort((a, b) => b.changes - a.changes);
+    let line;
+    if (!rows.length) line = 'The Lua engine returned no profiles.';
+    else if (!ranked[0].changes) line = `Lua checked ${checked} combat settings for ${rows.length} situations. Your saved config already matches every one.`;
+    else {
+      const top = ranked[0];
+      line = `Lua checked ${checked} combat settings for ${rows.length} situations. ${top.title} differs most from your saved config: ${top.changes} change${top.changes === 1 ? '' : 's'}${top.examples.length ? ` (e.g. ${top.examples.join(', ')})` : ''}.`;
+    }
+    return { rows: ranked, line, checked };
+  }
+
+  function configAreaHtml() {
+    return `
+      <div class="go-deeper" data-go-deeper="config">
+        <p class="panel-desc">Which combat settings fit each situation (Mapping, Sustained Boss, Burst, Defensive) and which of your saved ones PoB can't back up.</p>
+        <div class="gd-controls"><button type="button" class="btn btn-secondary btn-sm" data-gd-run>Go deeper: AutoConfig plan (~45 s)</button></div>
+        <div class="gd-status" data-gd-status role="status" aria-live="polite"></div>
+        <div class="gd-result" data-gd-result hidden>
+          <p class="gd-line" data-gd-line></p>
+          <span class="gd-label" data-gd-deep-label></span>
+          <ol class="insight-bars" data-gd-plan-rows></ol>
+        </div>
+      </div>`;
+  }
+
+  function ensureConfigArea() {
+    const anchor = document.getElementById('wbReview');
+    if (!anchor) return null;
+    let root = document.querySelector('[data-go-deeper="config"]');
+    if (!root) {
+      anchor.insertAdjacentHTML('afterend', configAreaHtml());
+      root = document.querySelector('[data-go-deeper="config"]');
+      root.querySelector('[data-gd-run]').addEventListener('click', runConfigPlan);
+    }
+    return root;
+  }
+
+  async function runConfigPlan() {
+    const root = ensureConfigArea();
+    if (!root || !build || !build.raw_xml) return;
+    stop('config');
+    const myBuild = build;
+    const btn = root.querySelector('[data-gd-run]');
+    const status = root.querySelector('[data-gd-status]');
+    const controller = new AbortController();
+    btn.disabled = true;
+    const t = ticker(status, 'Planning combat settings in full PoB (Lua)…');
+    state.config = { controller, timer: null };
+    try {
+      const plan = await deepRequestWithWake('/autoconfig/plan', { xml: myBuild.raw_xml, locks: {}, overrides: {} }, controller.signal, t.setWaking);
+      if (myBuild !== build) return;
+      const sum = summarisePlan(plan);
+      root.querySelector('[data-gd-result]').hidden = false;
+      root.querySelector('[data-gd-line]').textContent = sum.line;
+      root.querySelector('[data-gd-deep-label]').textContent = `Lua · ${plan.pob2_commit ? String(plan.pob2_commit).slice(0, 7) : DEFAULT_REV}`;
+      const top = Math.max(1, ...sum.rows.map((r) => r.changes));
+      root.querySelector('[data-gd-plan-rows]').innerHTML = sum.rows.map((r) => `
+        <li><span class="ib-label">${esc(r.title)}</span>
+          <span class="ib-track"><span class="ib-fill" style="width:${Math.max(2, Math.round((r.changes / top) * 100))}%"></span></span>
+          <span class="ib-val">${r.changes} change${r.changes === 1 ? '' : 's'}${r.stripped ? ` · ${r.stripped} saved setting${r.stripped === 1 ? '' : 's'} not backed` : ''}</span></li>`).join('');
+      status.innerHTML = '';
+    } catch (err) {
+      if (myBuild !== build || controller.signal.aborted) return;
+      status.innerHTML = `<span class="gd-error">${esc(plainError(err))}</span> <button type="button" class="btn btn-ghost btn-sm" data-gd-retry>Retry</button>`;
+      status.querySelector('[data-gd-retry]').addEventListener('click', runConfigPlan);
+    } finally {
+      t.stop();
+      if (state.config && state.config.controller === controller) delete state.config;
+      if (myBuild === build) btn.disabled = false;
+    }
+  }
+
   function onBuildLoaded(b) {
     if (b === build) return;
     build = b;
     quickPromise = null;
     Object.keys(CARDS).forEach(reset);
+    ['rank', 'config'].forEach(stop);
+    rankData = null;
+    const rank = document.querySelector('[data-go-deeper="rank"]');
+    if (rank) rank.hidden = true;
+    const config = ensureConfigArea();
+    if (config) {
+      config.querySelector('[data-gd-result]').hidden = true;
+      config.querySelector('[data-gd-status]').innerHTML = '';
+      config.querySelector('[data-gd-run]').disabled = false;
+    }
   }
 
-  document.addEventListener('pob2:level', applyLevel);
-  global.PoB2GoDeeper = { onBuildLoaded, run, _deltaLine: deltaLine, _mainSkillDps: mainSkillDps };
+  if (typeof document !== 'undefined') document.addEventListener('pob2:level', applyLevel);
+  global.PoB2GoDeeper = {
+    onBuildLoaded, run, offerRankCheck, runRankCheck, runConfigPlan,
+    explainRanking, summarisePlan, _deltaLine: deltaLine, _mainSkillDps: mainSkillDps,
+  };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { explainRanking, summarisePlan };
 })(typeof window !== 'undefined' ? window : globalThis);

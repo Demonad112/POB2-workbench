@@ -371,13 +371,14 @@
     return runWasmWorkerTask({ type: 'calc', xml: xmlText, includeGroups: true, includeFlasksOff: false, whatIfMods: [] }, options);
   }
 
-  async function runDeepCalc(xmlText, overrides, options = {}) {
+  // One Go deeper request to the native Lua worker: caller's signal, a ~90 s budget, JSON in and out.
+  async function runDeepRequest(path, body, options = {}) {
     const ep = getAutoConfigEndpoint();
     const cfg = getConfig();
-    const res = await fetchWithTimeout(`${ep}/api/calc`, {
+    const res = await fetchWithTimeout(`${ep}${path}`, {
       method: 'POST',
       headers: buildHeaders(tokenFor(ep, cfg)),
-      body: JSON.stringify({ xml: xmlText, include_groups: true, overrides: overrides || {} }),
+      body: JSON.stringify(body || {}),
       signal: options.signal,
     }, options.timeoutMs || GO_DEEPER_TIMEOUT_MS);
     let json;
@@ -386,8 +387,12 @@
     } catch (_) {
       throw new Error(`Worker returned non-JSON response (HTTP ${res.status}).`);
     }
-    if (!res.ok) throw new Error(json.error || `Worker calculation failed (HTTP ${res.status}).`);
+    if (!res.ok) throw new Error(json.error || `Worker request failed (HTTP ${res.status}).`);
     return json;
+  }
+
+  function runDeepCalc(xmlText, overrides, options = {}) {
+    return runDeepRequest('/api/calc', { xml: xmlText, include_groups: true, overrides: overrides || {} }, options);
   }
 
   function runWasmParity(xml, signal) {
@@ -540,6 +545,7 @@
     runWasmParity,
     runWasmCalc,
     runDeepCalc,
+    runDeepRequest,
     GO_DEEPER_TIMEOUT_MS,
     runWorkbench,
     runStatWeights,
