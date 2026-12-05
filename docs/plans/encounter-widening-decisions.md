@@ -16,7 +16,7 @@ Decision memo (2026-12-05). The enemy-level cap at 85 shipped with this doc.
 |---|---|---|---|
 | 1 | **A**: WASM `calc` accepts config overrides | **No (owner, 2026-12-05): D9b stands** | Was "yes": it would have unlocked features 1-5 without Render hours. The owner keeps scenario tools Lua-only. |
 | 2 | **W1**: `conditionEnemyShocked`, `conditionEnemyHeavyStunned` in `BOOLEAN_OPTIONS` | **Done** (with the burst-window presets `HeavyStunned`, `ShockOff`) | A 2-key Python change. Lua already accepts both. The ranking stays meaningful because each one moves support deltas unevenly. |
-| 3 | **D**: stun/ailment outputs in the calc response | **Yes, Lua-only, next** (no longer gated on A) | It rides on the `/api/calc` call Go deeper already makes, so it costs no extra Render calls. See "D, reassessed". |
+| 3 | **D**: stun/ailment outputs in the calc response | **Done, Lua-only** (no longer gated on A) | It rides on the `/api/calc` call Go deeper already makes, so it costs no extra Render calls. See "D, reassessed". |
 | — | **W2**: `deliriousPercentage`, `enemyDamageType` in the overlay | **No** | Neither key can reorder a DPS ranking. Delirium scales every DPS by the same factor; enemy damage type never touches DPS. Both still work as presets through `/api/calc`. |
 
 **Dependencies (re-marked after the owner decision).** With A rejected, features 1-5 are either Lua-only or dropped (see the feature list). Every Lua-only one runs `/api/calc` on click, at Advanced only, and **spends the shared Render free instance-hours**: one Go deeper wake per click, and a ladder costs one `/api/calc` per preset. Nothing runs on load. W1 never needed A. D is no longer gated on A. W2 is not needed for any feature below.
@@ -138,6 +138,8 @@ Decision memo (2026-12-05). The enemy-level cap at 85 shipped with this doc.
 ## D. Widen the calc response with stun/ailment outputs
 
 **D, reassessed after A was rejected (Lua-only).**
+- **Status: done (2026-12-05).** `collectStunAilment` in `headless_calc.lua` adds `stun_ailment: {HeavyStun, Freeze, Electrocute, Pin}` to `/api/calc`, read from the same scenario-applied `mainOutput` as `defences_live`. Rounded to 4 decimals. A non-finite or missing value is **omitted** (key absent, not `null`); a negative total is reported as 0. No WASM change. Go deeper's DPS card adds *"About N hits to Heavy Stun this enemy."* (N = ceil(100 / HeavyStun)) for the Heavy Stunned preset and the boss tiers (`enemyIsBoss` Boss/Pinnacle/Uber, so Pinnacle85, Unresisted and CappedRes too). HeavyStun 0 or omitted: *"Your hits don't build Heavy Stun on this enemy."* No block at all (a worker without D) shows nothing. Tests: the `calc stun_ailment` block in `test_workbench.py` (saved config and Uber) and `tests/unit/go-deeper-stun.test.cjs`. `sample-calc.json` is not deep-compared: the e2e serves it as the mocked `/api/calc` body and compares only the rendered Quick/In-depth numbers, so it was not re-recorded (without the block the line stays empty).
+- **Copy caveat:** the buildup is the main skill's (PoB's `mainOutput`), which can differ from the group the DPS card picks when the decoder's main group is not PoB's main socket group.
 - **Change:** `stun_ailment: {HeavyStun, Freeze, Electrocute, Pin}` (the four `*BuildupAvg` outputs) as a sibling block in `headless_calc.lua` `evaluateBuild` only. No WASM change.
 - **Cost:** ~10 Lua lines and one `test_workbench.py` `/api/calc` assertion. **No extra Render calls:** the field rides on the `/api/calc` request Go deeper already makes on click. Payload ~120 bytes.
 - **Precedent:** the Lua side already reads `HeavyStunBuildupAvg` for AutoConfig's stun finding (`worker/autoconfig_engine.lua:1004,1253-1261`), so the output is known to be populated at the pin.
@@ -174,7 +176,7 @@ Each item says what it needs, where its numbers come from, and the plain-words l
 2. **Lua-only via AutoConfig** (it already plans these keys, `autoconfig_engine.lua:1792`); the WASM version is dropped. Was: **"What your damage depends on"** (A). Turn off each enemy-condition key that is `true` in the saved config, one at a time, in WASM, and rank them by DPS lost. The monk saves `conditionEnemyShocked`, `conditionShockedEnemyRecently` and `conditionKilledShockedLast3Seconds`. *"Shock is worth X% of your damage. If it drops, you lose this much."* PoB-native keys only (D21). Lua AutoConfig stays the deep version.
 3. **Lua-only, costly (4 calls): defer.** Was: **"Which hits hurt you most"** (A, no W2 needed). EHP with `enemyDamageType` set to Melee, Projectile, Spell and SpellProjectile in turn (`CalcDefence.lua:2232`). *"You're weakest against spells."* EHP-only, so `rank: false`.
 4. **Lua-only:** one preset through `/api/calc`, `rank: false`, one call per click. Was: **Delirium check** (A). One preset or slider at 20-100% Delirious, using PoB's own numbers (`ConfigOptions.lua:2141-2160`): DPS drops through damage taken, and EHP drops because enemies hit harder. `rank: false`.
-5. **Lua-only with D**, for the picked scenario only (one call). The per-tier ladder is dropped. Was: **Stun clock** (A + D). Hits to Heavy Stun for each tier and level, with the level-65 jump from `Misc.lua:14`.
+5. **Done, Lua-only with D**, for the picked scenario only (no extra call: it rides on the In-depth `/api/calc`). The per-tier ladder is dropped. Was: **Stun clock** (A + D). Hits to Heavy Stun for each tier and level, with the level-65 jump from `Misc.lua:14`.
 6. **Done, Lua-only** (no Quick number). **Burst window** (W1). DPS while the enemy is Heavy Stunned, or what you keep when Shock falls off. It only lights up for builds with a payoff (`ModParser.lua:2107,3846,4320,5887`); otherwise: *"Your build has no stun payoff."*
 7. **Dropped** (needed A). **Honest Go deeper**: after A, the In-depth line reads *"Lua confirms the Pinnacle number within 0.1%."* Today it mixes the scenario and the engine.
 
@@ -184,7 +186,7 @@ Each item says what it needs, where its numbers come from, and the plain-words l
 
 1. ~~**A** + features 1-3~~: rejected (owner, 2026-12-05). The level cap shipped.
 2. **W1** with feature 6: **done.** `BurstWindowOverlayTest` in `test_server_unit.py`; `tests/unit/go-deeper-burst-window.test.cjs` for the words.
-3. **D** (Lua-only) with feature 5: an assertion in `test_workbench.py` (field present, finite, ≥0, under the saved config and under Uber). No e2e.
+3. **D** (Lua-only) with feature 5: **done.** An assertion in `test_workbench.py` (field present, finite, ≥0, under the saved config and under Uber). No e2e.
 4. **W2**: not done.
 
 ## Unverified
@@ -192,5 +194,5 @@ Each item says what it needs, where its numbers come from, and the plain-words l
 - WASM per-pass time on the monk (benchmark stopped). Moot while A is rejected.
 - That delirium leaves the support order unchanged in every case.
 - Buildup decay.
-- Whether `sample-calc.json` needs a re-record for D.
-- That WASM and Lua agree on BuildupAvg.
+- ~~Whether `sample-calc.json` needs a re-record for D.~~ No: nothing deep-compares it (see D's status).
+- That WASM and Lua agree on BuildupAvg. Moot while A is rejected (WASM does not return it).

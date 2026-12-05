@@ -219,6 +219,23 @@ def check(corpus, endpoint):
              boss["conditionKilledRecently"])
     soft.run("fireball decisions", fireball_block)
 
+    def stun_ailment_block():
+        # D (encounter-widening-decisions.md): /api/calc carries stun_ailment, the four *BuildupAvg outputs
+        # (CalcOffence.lua:5568-5586), under the saved config and under the Uber scenario. Present, finite, >= 0;
+        # a non-finite value is omitted by headless_calc.lua, so a missing key fails here too.
+        for overrides in ({}, {"enemyIsBoss": "Uber"}):
+            payload = json.dumps({"xml": monk, "include_groups": False, "overrides": overrides}).encode()
+            request = urllib.request.Request(endpoint.rstrip("/") + "/api/calc", data=payload,
+                                             headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(request, timeout=105) as result:
+                block = json.load(result).get("stun_ailment")
+            ok = isinstance(block, dict) and all(
+                isinstance(block.get(k), (int, float)) and math.isfinite(block[k]) and block[k] >= 0
+                for k in ("HeavyStun", "Freeze", "Electrocute", "Pin"))
+            soft(ok, f"/api/calc stun_ailment present, finite, >= 0 under {overrides or 'saved config'}", block)
+            print(f"stun_ailment under {overrides or 'saved config'}: {block}")
+    soft.run("calc stun_ailment", stun_ailment_block)
+
     print(f"{soft.passed} checks passed, {len(soft.failures)} failed")
     if soft.failures:
         raise AssertionError("Workbench checks failed:\n  - " + "\n  - ".join(soft.failures))
