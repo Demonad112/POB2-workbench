@@ -302,6 +302,71 @@ class TestPoB2AutoConfig(unittest.TestCase):
             self.assertEqual(st_e, 200, f"Export failed for {fname}: {exp}")
             self.assertEqual(len(exp["share_code"]) % 4, 0)
 
+    # --- Batch 2 scenario path (D14): overrides reach plan/apply and /api/calc; unknown keys are rejected. ---
+
+    def fireball_xml(self):
+        with open(os.path.join(REPO_ROOT, "tests", "fixtures", "corpus", "spell-fireball.code.txt"), encoding="utf-8") as f:
+            return worker_server.decode_pob2_code(f.read().strip())
+
+    def apply_summary(self, xml, locks):
+        status, data = http_json(self.base_url, "POST", "/autoconfig/apply", {
+            "xml": xml, "profile": "sustained_boss", "locks": locks, "apply_all_profiles": False})
+        self.assertEqual(status, 200, data)
+        return data["summary"]
+
+    def test_08_enemy_fire_resist_changes_fire_dps(self):
+        xml = self.fireball_xml()
+        low = self.apply_summary(xml, {"*": {"enemyFireResist": 0}})
+        high = self.apply_summary(xml, {"*": {"enemyFireResist": 75}})
+        self.assertGreater(low["combined_dps"], high["combined_dps"] * 1.2, (low, high))
+
+        rows = {}
+        for res in (0, 75):
+            status, data = http_json(self.base_url, "POST", "/api/calc",
+                                     {"xml": xml, "overrides": {"enemyFireResist": res}})
+            self.assertEqual(status, 200, data)
+            self.assertEqual(data["overrides_applied"], {"enemyFireResist": res})
+            rows[res] = [g["total_dps"] for g in data["groups"]]
+        pairs = list(zip(rows[0], rows[75]))
+        self.assertTrue(any(a > b for a, b in pairs), pairs)
+        self.assertFalse(any(a < b for a, b in pairs), pairs)
+
+    def test_09_enemy_is_boss_and_level_are_planned_and_applied(self):
+        xml = self.fireball_xml()
+        locks = {"sustained_boss": {"enemyIsBoss": "None", "enemyLevel": 1}}
+        status, plan = http_json(self.base_url, "POST", "/autoconfig/plan", {"xml": xml, "locks": locks})
+        self.assertEqual(status, 200, plan)
+        decisions = next(p for p in plan["profiles"] if p["id"] == "sustained_boss")["decisions"]
+        for var, value in (("enemyIsBoss", "None"), ("enemyLevel", 1)):
+            self.assertEqual(decisions[var]["value"], value, decisions.get(var))
+            self.assertEqual(decisions[var]["status"], "set-value")
+            self.assertTrue(decisions[var]["locked"])
+
+        base = self.apply_summary(xml, {})
+        not_boss = self.apply_summary(xml, {"sustained_boss": {"enemyIsBoss": "None"}})
+        level_1 = self.apply_summary(xml, {"sustained_boss": {"enemyLevel": 1}})
+        self.assertGreater(not_boss["combined_dps"], base["combined_dps"], (base, not_boss))
+        self.assertNotEqual(level_1["defences"]["TotalEHP"], base["defences"]["TotalEHP"], (base, level_1))
+
+    def test_10_unknown_or_mistyped_config_key_returns_400(self):
+        xml = self.fireball_xml()
+        cases = (
+            ("/api/calc", {"overrides": {"notAConfigKey": 1}}, "Unknown configuration key: notAConfigKey"),
+            ("/api/calc", {"overrides": {"enemyIsBoss": "Arbiter"}}, "Invalid value for enemyIsBoss"),
+            ("/autoconfig/plan", {"locks": {"*": {"notAConfigKey": True}}}, "Unknown configuration key"),
+            ("/autoconfig/apply", {"overrides": {"sustained_boss": {"enemyLevel": "high"}}}, "Invalid value for enemyLevel"),
+            ("/autoconfig/plan", {"locks": {"enemyLevel": {"x": 1}}}, "Unknown profile"),
+        )
+        for path, body, message in cases:
+            status, data = http_json(self.base_url, "POST", path, {"xml": xml, **body})
+            self.assertEqual(status, 400, (path, body, data))
+            self.assertIn("INVALID_CONFIG: " + message, data["error"])
+        # List values arrive from the UI as strings; they normalise to the option's own value.
+        status, data = http_json(self.base_url, "POST", "/api/calc", {
+            "xml": xml, "include_groups": False, "overrides": {"deliriousPercentage": "0"}})
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["overrides_applied"], {"deliriousPercentage": 0})
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

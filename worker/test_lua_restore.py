@@ -6,8 +6,8 @@ through work that mutates the live build, and checks the numbers reported in the
 
 - Workbench compare: a candidate's trial throws after its swap is applied; the swap must be undone before the
   next candidate is calculated.
-- Auto-config catalog (legacy analysis, auto_config=suggest): a config trial throws while its input is set; the
-  input must be restored before the response's stats are taken.
+- Scenario overrides (/api/calc "overrides"): a throw after the overrides are written into the live ConfigSet fails
+  that request, and the next plain calc must match a clean one.
 - Auto-config engine clean-baseline probe: a throw fails the request, but the long-lived daemon must answer the
   next request exactly as before.
 
@@ -103,17 +103,19 @@ class LuaStateRestoreTest(unittest.TestCase):
         for profile in ("mapping", "boss"):
             self.assertEqual(pick(after["profiles"][profile]["stats"]), pick(faulted["baselines"][profile]), profile)
 
-    def test_autoconfig_catalog_restores_input_when_trial_throws(self):
-        options = {"analysis": True, "include_groups": True, "auto_config": "suggest", "trials": 4}
-        clean = self.send(self.server.DAEMON, "native_analysis", options=options)
-        faulted = self.send(self.server.DAEMON, "native_analysis", options=options,
-                            fault={"point": "autoconfig_trial", "at": 1})
-        self.assertEqual(faulted["autoConfig"].get("catalogError"), "injected fault: autoconfig_trial")
-        self.assertIsNone(clean["autoConfig"].get("catalogError"))
-        self.assertEqual(pick(faulted["stats"]), pick(clean["stats"]))
-        self.assertEqual(faulted["fullDps"]["total"], clean["fullDps"]["total"])
-        self.assertEqual([(g.get("skill"), g.get("total_dps")) for g in faulted["groups"]],
+    def test_scenario_overrides_throw_leaves_next_calc_clean(self):
+        # Replaces the retired analysis-mode catalog fault (autoconfig_trial in autoconfig.lua): the scenario path
+        # throws after writing its overrides into the live ConfigSet; the next plain calc must match a clean one.
+        overrides = {"enemyIsBoss": "Uber", "enemyLevel": 1}
+        clean = self.send(self.server.DAEMON, "calc")
+        with self.assertRaisesRegex(RuntimeError, "injected fault: calc_overrides"):
+            self.send(self.server.DAEMON, "calc", overrides=overrides, fault={"point": "calc_overrides", "at": 1})
+        again = self.send(self.server.DAEMON, "calc")
+        self.assertEqual(again["defences_live"], clean["defences_live"])
+        self.assertEqual([(g.get("skill"), g.get("total_dps")) for g in again["groups"]],
                          [(g.get("skill"), g.get("total_dps")) for g in clean["groups"]])
+        scenario = self.send(self.server.DAEMON, "calc", overrides=overrides)
+        self.assertNotEqual(scenario["defences_live"], clean["defences_live"])
 
     def test_autoconfig_probe_throw_leaves_daemon_clean(self):
         clean = self.send(self.server.DAEMON, "autoconfig_inspect")

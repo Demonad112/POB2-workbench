@@ -89,17 +89,48 @@ class TestWorkbenchRequestValidation(unittest.TestCase):
             })
 
 
-class TestAnalysisOptions(unittest.TestCase):
-    def test_defaults_and_validation(self):
-        self.assertEqual(server.analysis_options({}), {})
-        opts = server.analysis_options({"analysis": True, "include_groups": True, "trials": 5})
-        self.assertTrue(opts["analysis"])
-        self.assertTrue(opts["include_groups"])
-        self.assertEqual(opts["trials"], 5)
-        with self.assertRaises(ValueError):
-            server.analysis_options({"analysis": True, "trials": 99})
-        with self.assertRaises(ValueError):
-            server.analysis_options({"analysis": True, "what_if_mods": ["+10 to Life"]})
+class TestOverridesValidation(unittest.TestCase):
+    def test_shape_validation(self):
+        self.assertEqual(server.validate_overrides(None), {})
+        ok = {"enemyIsBoss": "Pinnacle", "enemyLevel": 83, "conditionOnConsecratedGround": True, "x_1": 1.5}
+        self.assertEqual(server.validate_overrides(ok), ok)
+        for bad in ([("enemyLevel", 83)], "enemyLevel=83", {"bad key": 1}, {"1st": 1}, {"enemyLevel": [83]},
+                    {"enemyLevel": None}, {"enemyIsBoss": "x" * 129}, {f"k{i}": 1 for i in range(65)}):
+            with self.assertRaises(ValueError, msg=bad):
+                server.validate_overrides(bad)
+
+    def test_calc_forwards_overrides_and_maps_invalid_config_to_400(self):
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.WorkerHandler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{httpd.server_address[1]}"
+
+        def post(path, body):
+            req = urllib.request.Request(url + path, data=json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    return resp.status, json.loads(resp.read())
+            except urllib.error.HTTPError as exc:
+                return exc.code, json.loads(exc.read())
+
+        try:
+            with mock.patch.object(server.DAEMON, "request", return_value={"groups": []}) as req:
+                self.assertEqual(post("/api/calc", {"xml": SAMPLE_XML, "overrides": {"enemyLevel": 80}})[0], 200)
+                self.assertEqual(req.call_args.kwargs["extra"], {"overrides": {"enemyLevel": 80}})
+                status, _ = post("/api/calc", {"xml": SAMPLE_XML, "overrides": {"bad key": 1}})
+                self.assertEqual(status, 400)
+            err = RuntimeError("[string] INVALID_CONFIG: Unknown configuration key: notAKey")
+            with mock.patch.object(server.DAEMON, "request", side_effect=err):
+                for path, body in (("/api/calc", {"overrides": {"notAKey": 1}}),
+                                   ("/autoconfig/plan", {"overrides": {"*": {"notAKey": 1}}})):
+                    status, data = post(path, {"xml": SAMPLE_XML, **body})
+                    self.assertEqual(status, 400, path)
+                    self.assertEqual(data["error"], "INVALID_CONFIG: Unknown configuration key: notAKey")
+            with mock.patch.object(server.DAEMON, "request", side_effect=RuntimeError("boom")):
+                self.assertEqual(post("/api/calc", {"xml": SAMPLE_XML})[0], 500)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
 
 
 class TestDaemonLockingAndCache(unittest.TestCase):

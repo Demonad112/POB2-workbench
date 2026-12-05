@@ -226,8 +226,8 @@ end
 
 -- Socket groups in XML (<Skill>) order, recorded after every SkillsTab:Load. PoB folds or drops groups on its first
 -- calc, so a live socketGroupList index is not the decoder's group number; xmlGroupIndex maps one onto the other by
--- identity (as groups_lib.lua does). The hook is installed once per Lua state and kept on the class, so loads made
--- by other modules (workbench.lua, groups_lib.lua wrap and restore Load around it) are recorded too.
+-- identity. The hook is installed once per Lua state and kept on the class, so loads made
+-- by other modules (workbench.lua wraps and restores Load around it) are recorded too.
 do
   local skills = common and common.classes and common.classes.SkillsTab
   if skills and not skills.__pob2XmlCapture then
@@ -307,6 +307,95 @@ local function snapshotSummary(out)
     crit_chance = round2(out.CritChance),
     defences = extractDefences(out),
   }
+end
+
+-- ---------------------------------------------------------------------------
+-- 0. Scenario overrides: validation and direct application (D14)
+-- ---------------------------------------------------------------------------
+
+local NUMERIC_CONFIG_TYPES = { count = true, countAllowZero = true, integer = true, float = true }
+
+local function configOptionIndex()
+  local idx = {}
+  for _, v in ipairs(require("Modules.ConfigOptions")) do
+    if v.var and idx[v.var] == nil then idx[v.var] = v end
+  end
+  return idx
+end
+
+-- Validates a flat { var = value } map against Modules.ConfigOptions and returns a normalised copy.
+-- Unknown keys, wrong value types and unsupported option types raise "INVALID_CONFIG: ..." (mapped to HTTP 400).
+-- check -> boolean; count/countAllowZero/integer/float -> number; list -> one of the option's values, matched
+-- exactly or via tostring (the UI sends list values as strings) and normalised to the item's own val.
+-- false on a non-check option means "unset", as the planner's disable status does.
+function M.validateOverrides(map)
+  if map == nil then return {} end
+  if type(map) ~= "table" then error("INVALID_CONFIG: overrides must be an object of configuration keys", 0) end
+  local idx = configOptionIndex()
+  local out = {}
+  for k, v in pairs(map) do
+    local opt = type(k) == "string" and idx[k] or nil
+    if not opt then error("INVALID_CONFIG: Unknown configuration key: " .. tostring(k), 0) end
+    local t = opt.type
+    local function bad()
+      error(string.format("INVALID_CONFIG: Invalid value for %s (%s): %s", k, tostring(t), tostring(v)), 0)
+    end
+    if t == "check" then
+      if type(v) ~= "boolean" then bad() end
+      out[k] = v
+    elseif NUMERIC_CONFIG_TYPES[t] or t == "list" then
+      if v == false then
+        out[k] = false
+      elseif t == "list" then
+        local found = nil
+        for _, item in ipairs(opt.list or {}) do
+          if item.val == v or tostring(item.val) == tostring(v) then found = item; break end
+        end
+        if not found then bad() end
+        out[k] = found.val
+      else
+        if type(v) ~= "number" or v ~= v or v == math.huge or v == -math.huge then bad() end
+        out[k] = v
+      end
+    else
+      error("INVALID_CONFIG: Unsupported configuration key: " .. k .. " (type " .. tostring(t) .. ")", 0)
+    end
+  end
+  return out
+end
+
+-- Validates a per-profile map { [profileId | "*"] = { var = value } } and returns a normalised copy.
+local function validateProfileMaps(map, what)
+  if map == nil then return {} end
+  if type(map) ~= "table" then error("INVALID_CONFIG: " .. what .. " must be an object keyed by profile id", 0) end
+  local known = { ["*"] = true }
+  for _, pdef in ipairs(PROFILE_DEFS) do known[pdef.id] = true end
+  local out = {}
+  for pid, inner in pairs(map) do
+    if not known[pid] then error("INVALID_CONFIG: Unknown profile in " .. what .. ": " .. tostring(pid), 0) end
+    out[pid] = M.validateOverrides(inner)
+  end
+  return out
+end
+
+-- Scenario for /api/calc (Go deeper): validate, write straight into the active ConfigSet's input, recalc.
+-- The daemon reloads the build per request, so nothing needs restoring afterwards.
+function M.applyOverrides(map)
+  local clean = M.validateOverrides(map)
+  if next(clean) == nil then return clean end
+  local ct = build.configTab
+  for k, v in pairs(clean) do
+    if v == false and configOptionIndex()[k].type ~= "check" then
+      ct.input[k] = nil
+    else
+      ct.input[k] = v
+    end
+  end
+  faultPoint("calc_overrides")
+  ct:BuildModList()
+  build.buildFlag = true
+  recalcFrame()
+  return clean
 end
 
 -- ---------------------------------------------------------------------------
@@ -1799,6 +1888,35 @@ local function planProfile(profile, ev, catalogue, findings, locks, overrides)
   }
 end
 
+-- A lock or override on a key the planner never decides (enemyLevel, enemy resists, ...) still becomes a
+-- decision, so applyDecisionMapToConfigSet applies it. Locks win over overrides.
+local function addUnplannedUserDecisions(prof, ev, catalogue, locks, overrides)
+  for _, src in ipairs({ { map = locks, isLock = true }, { map = overrides, isLock = false } }) do
+    for var, val in pairs(src.map or {}) do
+      if not prof.decisions[var] then
+        local cat = catalogue.by_var[var]
+        prof.decisions[var] = {
+          var = var,
+          label = cat and cat.label or var,
+          type = cat and cat.type or type(val),
+          section = cat and cat.section or "General",
+          relevance = "relevant",
+          eligibility = cat and (cat.eligible_now and "eligible" or "ineligible") or "unknown",
+          status = val == false and "disable" or (val == true and "enable" or "set-value"),
+          value = val,
+          imported_value = ev.imported_raw_input[var],
+          imported_state = cat and cat.imported_state or "missing",
+          confidence = "high",
+          reason = (src.isLock and "User locked value (" or "User override (") .. tostring(val) .. ").",
+          evidence = { evItem("source", src.isLock and "User Lock" or "User Override", tostring(val)) },
+          locked = true,
+          overridden = not src.isLock,
+        }
+      end
+    end
+  end
+end
+
 -- ---------------------------------------------------------------------------
 -- 4. Native ConfigSet Application, Comparison & Export
 -- ---------------------------------------------------------------------------
@@ -1890,8 +2008,9 @@ end
 -- Public API 2: plan
 function M.plan(opts)
   opts = opts or {}
-  local locks = opts.locks or {}
-  local overrides = opts.overrides or {}
+  -- Validate before any work: an unknown or mistyped key fails the request instead of being silently ignored.
+  local locks = validateProfileMaps(opts.locks, "locks")
+  local overrides = validateProfileMaps(opts.overrides, "overrides")
 
   -- opts.timings: optional table that receives CPU ms per plan sub-phase.
   -- opts.skip_restore_recalc: caller recalcs right after (apply/compare/export); see runCleanBaselineProbe.
@@ -1905,7 +2024,9 @@ function M.plan(opts)
   for _, pdef in ipairs(PROFILE_DEFS) do
     local pLocks = locks[pdef.id] or locks["*"] or {}
     local pOverrides = overrides[pdef.id] or overrides["*"] or {}
-    profiles[#profiles + 1] = planProfile(pdef, ev, catalogue, findings, pLocks, pOverrides)
+    local prof = planProfile(pdef, ev, catalogue, findings, pLocks, pOverrides)
+    addUnplannedUserDecisions(prof, ev, catalogue, pLocks, pOverrides)
+    profiles[#profiles + 1] = prof
   end
   lap("profiles")
 
