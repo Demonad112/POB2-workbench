@@ -203,6 +203,16 @@
 
   const SEVERITY = { critical: 0, warning: 1, info: 2 };
 
+  // Batch 14: the whole worst-first list as a checklist (each line: what is wrong, then what to do about it).
+  const FIX_FIRST_MAX = 6;
+  function fixFirstHtml(alerts, crit) {
+    const shown = alerts.slice(0, FIX_FIRST_MAX);
+    const more = alerts.length - shown.length;
+    return `<figure class="insight-visual insight-checklist" data-fix-first>
+      <figcaption>Fix this first: ${crit} critical of ${alerts.length}, worst first${more > 0 ? ` (top ${shown.length} shown)` : ''}</figcaption>
+      <ol>${shown.map((a) => `<li data-severity="${esc(a.severity)}"><strong>${esc(a.title)}</strong> <span>${esc(a.detail)}</span></li>`).join('')}</ol></figure>`;
+  }
+
   function survivabilityInsight(build) {
     const opt = global.PoB2Optimizer;
     if (!opt || !opt.runDiagnostics) return null;
@@ -225,10 +235,7 @@
     return {
       lead: `Fix first: ${alerts[0].title}.${rest ? ` ${rest} more after it.` : ''}`,
       rec: alerts[0].detail,
-      visual: barsHtml(alerts.slice(0, 3).map((a, i) => ({
-        label: `#${i + 1}`, value: 3 - (SEVERITY[a.severity] ?? 2), text: a.title,
-        tone: a.severity === 'critical' ? 'is-bad' : a.severity === 'warning' ? 'is-warn' : '',
-      })), `${crit} critical of ${alerts.length}, worst first`),
+      visual: fixFirstHtml(alerts, crit),
     };
   }
 

@@ -482,6 +482,15 @@ test('Every layered card leads with a computed insight and a visual at Beginner,
         assert.deepEqual([c.why, c.math], [false, false], `${c.card}: deeper layers open at Beginner`);
       }
     }
+    // Batch 14: the Survivability visual is a worst-first checklist (critical before warning before info).
+    await openTab('overview');
+    const fix = await app.evaluate(() => [...document.querySelectorAll('[data-fix-first] li')].map((li) => ({
+      severity: li.dataset.severity, text: li.textContent.trim(),
+    })));
+    const rank = { critical: 0, warning: 1, info: 2 };
+    assert.ok(fix.length >= 1 && fix.length <= 6, `checklist rows: ${fix.length}`);
+    assert.ok(fix.every((r, i) => i === 0 || rank[fix[i - 1].severity] <= rank[r.severity]), `checklist order: ${JSON.stringify(fix)}`);
+    assert.ok(fix.every((r) => r.text.length > 20), 'each row says what is wrong and what to do');
     // Batch 13: the optimizer and boss insights follow page state, not only the loaded build.
     await openTab('boss');
     assert.match((await readCard('Damage Channel Threshold Matrix')).lead, /^#1 Against Pinnacle Boss/);
