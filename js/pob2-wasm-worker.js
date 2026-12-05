@@ -20,6 +20,12 @@ let initPromise = null;
 let bundleManifest = null;
 let lastLoadedXmlHash = null;
 
+// Test-only fault injection: honoured only when the worker script was started with ?fault_injection=1
+// (tests/e2e). live-engine.js never adds it, so a message's "fault" field is ignored in the app.
+const FAULT_INJECTION = typeof self !== 'undefined' && Boolean(self.location)
+  && new URLSearchParams(self.location.search).get('fault_injection') === '1';
+const FAULT_MARKER = 'injected fault: ';
+
 function postProgress(stage, percent, message, extra = {}) {
   self.postMessage({
     type: 'progress',
@@ -304,6 +310,17 @@ end
 -- afterwards, so the decoder's XML group numbers must be mapped onto socketGroupList by identity.
 __pob2_xml_groups = {}
 
+-- Test-only: throws on the Nth pass through \`name\` when the worker armed a fault for this message
+-- (worker started with ?fault_injection=1 plus a message "fault"). A no-op otherwise.
+__pob2_fault = nil
+function __pob2_fault_point(name)
+  local f = __pob2_fault
+  if f and f.point == name then
+    f.hits = f.hits + 1
+    if f.hits == f.at then error('injected fault: ' .. name, 0) end
+  end
+end
+
 function __pob2_ensure_loaded(reloadXml)
   if reloadXml or not build or not build.calcsTab then
     local f = io.open('/pob2/input.xml', 'r')
@@ -469,6 +486,7 @@ function __pob2_run_calc(reloadXml, includeGroups, includeFlasksOff)
     local ok, err = pcall(function()
       build.configTab.input.customMods = prevCustom .. '\\n' .. modText
       build.configTab:BuildModList()
+      __pob2_fault_point('whatif_after_mods')
       build.buildFlag = true
       runCallback('OnFrame')
       local wOut = build.calcsTab.mainOutput or {}
@@ -817,16 +835,24 @@ __pob2_support_state = nil
 
 function __pob2_support_prepare(reloadXml, sgIdx)
   __pob2_ensure_loaded(reloadXml)
+  -- sgIdx is a decoder (XML-order) group number; 0 or nil means the build's main group.
   local xmlIdx = tonumber(sgIdx)
-  if xmlIdx then
+  if xmlIdx and xmlIdx >= 1 then
     sgIdx = __pob2_live_group_index(xmlIdx)
     if not sgIdx then error('Selected socket group is not active in PoB (it may have been merged into another group).') end
   else
+    xmlIdx = nil
     sgIdx = build.mainSocketGroup or 1
   end
   local sg = build.skillsTab.socketGroupList and build.skillsTab.socketGroupList[sgIdx]
   if not sg or not sg.displaySkillList or not sg.displaySkillList[1] then
     error('Selected socket group has no active skill.')
+  end
+  -- Report the main group by its XML number too. Fall back to the live index only when no XML-order data
+  -- was captured (then the two coincide); a group PoB added after load has no XML number (null).
+  if not xmlIdx then
+    xmlIdx = __pob2_xml_group_index(sg)
+    if not xmlIdx and next(__pob2_xml_groups) == nil then xmlIdx = sgIdx end
   end
 
   local activeSkill = sg.displaySkillList[1]
@@ -879,8 +905,8 @@ function __pob2_support_prepare(reloadXml, sgIdx)
     table.insert(curSupJson, '"' .. __pob2_json_escape(s) .. '"')
   end
   return string.format(
-    '{"skill":"%s","socket_group":%d,"compatible_count":%d,"base_combined_dps":%.2f,"base_total_dps":%.2f,"base_mana_cost":%.2f,"current_supports":[%s]}',
-    __pob2_json_escape(skillName), xmlIdx or sgIdx, #candidates, baseCombined, baseTotal, baseMana, table.concat(curSupJson, ',')
+    '{"skill":"%s","socket_group":%s,"compatible_count":%d,"base_combined_dps":%.2f,"base_total_dps":%.2f,"base_mana_cost":%.2f,"current_supports":[%s]}',
+    __pob2_json_escape(skillName), tostring(xmlIdx or 'null'), #candidates, baseCombined, baseTotal, baseMana, table.concat(curSupJson, ',')
   )
 end
 
@@ -982,8 +1008,8 @@ function __pob2_support_finish()
   end
 
   local json = string.format(
-    '{"skill":"%s","socket_group":%d,"show_average":%s,"compatible_count":%d,"upgrade_count":%d,"base_combined_dps":%.2f,"base_total_dps":%.2f,"base_mana_cost":%.1f,"current_supports":[%s],"top_supports":[%s],"standard_supports":[%s]}',
-    __pob2_json_escape(st.skillName), st.xmlIdx or st.sgIdx, st.showAverage and 'true' or 'false', #st.candidates, #st.results,
+    '{"skill":"%s","socket_group":%s,"show_average":%s,"compatible_count":%d,"upgrade_count":%d,"base_combined_dps":%.2f,"base_total_dps":%.2f,"base_mana_cost":%.1f,"current_supports":[%s],"top_supports":[%s],"standard_supports":[%s]}',
+    __pob2_json_escape(st.skillName), tostring(st.xmlIdx or 'null'), st.showAverage and 'true' or 'false', #st.candidates, #st.results,
     st.baseCombined, st.baseTotal, st.baseMana,
     table.concat(curSupJson, ','),
     table.concat(allTop, ','),
@@ -1354,11 +1380,26 @@ function prepareXmlForRun(xml) {
   return { xmlHash, reloadXml };
 }
 
+// Arms (or clears) the Lua fault for the next exec. Inert unless FAULT_INJECTION.
+function armFault(fault) {
+  if (!FAULT_INJECTION) return;
+  const point = fault && /^[a-z_]+$/.test(String(fault.point || '')) ? String(fault.point) : '';
+  const at = Math.max(1, Math.floor(Number(fault && fault.at) || 1));
+  const lua = point ? `__pob2_fault = { point = '${point}', at = ${at}, hits = 0 }` : '__pob2_fault = nil';
+  wasmModule.ccall('pob2_exec', 'string', ['string'], [`${lua}; return 'null'`]);
+}
+
 function execLuaJson(code, xmlHash) {
   const jsonStr = wasmModule.ccall('pob2_exec', 'string', ['string'], [code]);
   const err = wasmModule.ccall('pob2_last_error', 'string', [], []);
   wasmModule.ccall('pob2_gc', null, [], []);
   if (err) {
+    if (FAULT_INJECTION && xmlHash && err.includes(FAULT_MARKER)) {
+      // An injected fault fires after the build loaded. Keep it loaded so the next message runs on the
+      // same VM state: the reload below would otherwise hide a missing restore from the e2e test.
+      lastLoadedXmlHash = xmlHash;
+      throw new Error(`PoB2 calculation error: ${err}`);
+    }
     lastLoadedXmlHash = null;
     throw new Error(`PoB2 calculation error: ${err}`);
   }
@@ -1377,9 +1418,11 @@ async function runCalc(msg) {
   const includeGroups = msg.includeGroups !== false;
   const includeFlasksOff = Boolean(msg.includeFlasksOff);
 
+  armFault(msg.fault);
   const code = `return __pob2_run_calc(${reloadXml ? 'true' : 'false'}, ${includeGroups ? 'true' : 'false'}, ${includeFlasksOff ? 'true' : 'false'})`;
   const data = execLuaJson(code, xmlHash);
   data.engine = 'pob2-wasm-lua52';
+  data.xml_reloaded = reloadXml;
   data.pob2_commit = bundleManifest?.pob2Commit || '';
   data.calc_ms = Math.round(performance.now() - t0);
   return data;

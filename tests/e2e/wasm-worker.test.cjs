@@ -156,9 +156,11 @@ test('support ranker maps XML group numbers onto live socket groups', { timeout:
   const res = await inPage(async (E, xml, ghostSkill) => {
     const shifted = xml.replace('<Skill ', ghostSkill + '<Skill ');
     const out = {};
-    for (const idx of [1, 2, 3]) {
+    for (const idx of [1, 2, 3, 0]) {
       try {
-        const sr = await E.runSupportRanker(shifted, { socketGroup: idx });
+        // 0 = the build's main group; the shifted copy points mainSocketGroup at XML group 3.
+        const xmlText = idx === 0 ? shifted.replace('mainSocketGroup="1"', 'mainSocketGroup="3"') : shifted;
+        const sr = await E.runSupportRanker(xmlText, { socketGroup: idx });
         out[idx] = { skill: sr.skill, group: sr.socket_group, ranked: sr.compatible_count };
       } catch (err) {
         out[idx] = { error: err.message };
@@ -171,4 +173,123 @@ test('support ranker maps XML group numbers onto live socket groups', { timeout:
   assert.deepEqual([res[2].skill, res[2].group], ['Storm Wave', 2]);
   assert.deepEqual([res[3].skill, res[3].group], ['Falling Thunder', 3]);
   assert.ok(res[3].ranked > 0, 'expected compatible supports to rank');
+  // The main group is reported by its XML number too, not its live socketGroupList index.
+  assert.deepEqual([res[0].skill, res[0].group], ['Falling Thunder', 3], `main group: ${JSON.stringify(res[0])}`);
+});
+
+test('a What-If that throws after applying customMods leaves the loaded build intact', { timeout: CALC_TIMEOUT_MS * 2 }, async () => {
+  // Talks to the worker directly: ?fault_injection=1 arms the test-only hook, which live-engine.js never adds.
+  // An injected fault keeps the build loaded, so the clean calc after it runs on the same VM state.
+  const res = await page.evaluate(async (xml) => {
+    const spawnWorker = (url) => {
+      const w = new Worker(url);
+      let seq = 0;
+      const pending = new Map();
+      w.onmessage = (e) => {
+        const m = e.data || {};
+        const p = pending.get(m.id);
+        if (!p || m.type === 'progress') return;
+        pending.delete(m.id);
+        if (m.type === 'error') p.reject(new Error(m.error));
+        else p.resolve(m.data);
+      };
+      const req = (msg) => new Promise((resolve, reject) => {
+        const id = ++seq;
+        pending.set(id, { resolve, reject });
+        w.postMessage({ ...msg, id });
+      });
+      return { w, req };
+    };
+    const calc = (xmlText, extra = {}) => ({ type: 'calc', xml: xmlText, whatIfMods: [], ...extra });
+    const fault = { point: 'whatif_after_mods', at: 1 };
+    const mods = ['100% increased Damage', '+500 to maximum Life'];
+    const summary = (d) => ({
+      reloaded: d.xml_reloaded,
+      defences: d.defences_live,
+      groups: d.groups.map((g) => [g.skill, g.total_dps]),
+    });
+
+    const faulty = spawnWorker('js/pob2-wasm-worker.js?fault_injection=1');
+    await faulty.req(calc(xml));
+    let faultError = null;
+    try {
+      await faulty.req(calc(xml, { whatIfMods: mods, fault }));
+    } catch (err) {
+      faultError = err.message;
+    }
+    const afterFault = summary(await faulty.req(calc(xml)));
+    faulty.w.terminate();
+
+    // A fresh VM for the reference result; without the query flag the same fault must be inert.
+    const plain = spawnWorker('js/pob2-wasm-worker.js');
+    const fresh = summary(await plain.req(calc(xml)));
+    let inert;
+    try {
+      const d = await plain.req(calc(xml, { whatIfMods: mods, fault }));
+      inert = { ok: true, rows: d.what_if_results.length };
+    } catch (err) {
+      inert = { ok: false, error: err.message };
+    }
+    plain.w.terminate();
+    return { faultError, afterFault, fresh, inert };
+  }, await page.evaluate(() => window.PoB2SampleBuild.xml));
+
+  assert.match(res.faultError || '', /injected fault: whatif_after_mods/, `fault did not fire: ${res.faultError}`);
+  assert.equal(res.afterFault.reloaded, false, 'clean calc after the fault reloaded the XML, so it proves nothing');
+  assert.equal(res.fresh.reloaded, true);
+  assert.deepEqual(res.afterFault.defences, res.fresh.defences, 'defences_live differ from a fresh run after the fault');
+  assert.deepEqual(res.afterFault.groups, res.fresh.groups, 'group DPS differs from a fresh run after the fault');
+  assert.ok(res.inert.ok && res.inert.rows >= 2, `fault must be inert without ?fault_injection=1: ${JSON.stringify(res.inert)}`);
+});
+
+test('every WASM group xml_index names the decoder group with the same skill', { timeout: CALC_TIMEOUT_MS * 2 }, async () => {
+  // The shifted copy adds a ghost group (dropped by PoB) holding the same skill as XML group 2, so an
+  // index that is off by one, or matched by skill name alone, lands on the wrong decoder group.
+  const ghost = '<Skill enabled="true" includeInFullDPS="false" source="Item:9999:Ghost Ring" slot="Ring 1" '
+    + 'mainActiveSkill="1"><Gem nameSpec="Storm Wave" level="20" quality="0" enabled="true" '
+    + 'skillId="StormWavePlayer" gemId="Metadata/Items/Gems/SkillGemStormWave"/></Skill>\n      ';
+  const res = await inPage(async (E, xml, ghostSkill) => {
+    const out = {};
+    for (const [name, text] of [['sample', xml], ['shifted', xml.replace('<Skill ', ghostSkill + '<Skill ')]]) {
+      const calc = await E.runLiveCalculation(text, {});
+      const decoded = window.PoB2Decoder.extractBuildData(text);
+      out[name] = {
+        groups: calc.groups.map((g) => ({ group: g.group, xml_index: g.xml_index, skill: g.skill })),
+        decoder: decoded.skills.map((s) => ({
+          group: s.group,
+          actives: s.gems.filter((gem) => !gem.is_support).map((gem) => gem.name),
+        })),
+      };
+    }
+    return out;
+  }, ghost);
+
+  for (const [name, { groups, decoder }] of Object.entries(res)) {
+    assert.ok(groups.length > 0, `${name}: no groups`);
+    const gemNames = new Set(decoder.flatMap((d) => d.actives));
+    const xmlByLive = new Map();
+    for (const g of groups) {
+      if (g.xml_index === null) {
+        // Only a group PoB adds after load (the unarmed/weapon default attack) may lack an XML number.
+        assert.ok(!gemNames.has(g.skill), `${name}: live group ${g.group} (${g.skill}) has no xml_index`);
+        continue;
+      }
+      assert.ok(Number.isInteger(g.xml_index), `${name}: live group ${g.group} xml_index ${g.xml_index}`);
+      const d = decoder.find((x) => x.group === g.xml_index);
+      assert.ok(d, `${name}: live group ${g.group} -> xml_index ${g.xml_index} is not a decoder group`);
+      // A skill granted by a gem (Charged Staff -> Charged Shockwave) has no gem of its own name; for those
+      // the one-to-one check below is the guard.
+      if (gemNames.has(g.skill)) {
+        assert.ok(d.actives.includes(g.skill),
+          `${name}: live group ${g.group} (${g.skill}) -> xml_index ${g.xml_index} is ${JSON.stringify(d)}`);
+      }
+      const prev = xmlByLive.get(g.group);
+      assert.ok(prev === undefined || prev === g.xml_index, `${name}: live group ${g.group} has two xml_index values`);
+      xmlByLive.set(g.group, g.xml_index);
+    }
+    const xmlIdx = [...xmlByLive.values()];
+    assert.equal(new Set(xmlIdx).size, xmlIdx.length, `${name}: two live groups share an xml_index: ${xmlIdx}`);
+  }
+  assert.ok(res.shifted.groups.every((g) => g.xml_index !== 1), 'the dropped ghost group must not be referenced');
+  assert.ok(res.shifted.groups.some((g) => g.xml_index !== g.group), 'shifted build should map live != XML');
 });
