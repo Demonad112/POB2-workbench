@@ -16,6 +16,8 @@ const { chromium } = require('playwright');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const CALC_TIMEOUT_MS = 180_000;
+// The hosted Lua worker (js/live-engine.js HOSTED_RENDER_ENDPOINT). Tests mock it; none reaches the real host.
+const RENDER_URL = 'https://pob2-workbench-worker.onrender.com';
 
 let server;
 let browser;
@@ -306,7 +308,7 @@ test('Go deeper click shows the In-depth value, and it matches Lua parity on a f
   const app = await browser.newPage();
   app.setDefaultTimeout(CALC_TIMEOUT_MS);
   app.on('pageerror', (err) => console.error('pageerror (app):', err));
-  await app.route('https://pob2-workbench-worker.onrender.com/**', async (route) => {
+  await app.route(`${RENDER_URL}/**`, async (route) => {
     const req = route.request();
     const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, Authorization' };
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
@@ -363,7 +365,7 @@ test('Picking a scenario preset sends its overrides and shows its beginner copy'
   const bodies = [];
   const app = await browser.newPage();
   app.setDefaultTimeout(CALC_TIMEOUT_MS);
-  await app.route('https://pob2-workbench-worker.onrender.com/**', async (route) => {
+  await app.route(`${RENDER_URL}/**`, async (route) => {
     const req = route.request();
     const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, Authorization' };
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
@@ -392,6 +394,10 @@ test('Picking a scenario preset sends its overrides and shows its beginner copy'
 
 test('Level toggle changes which layers are open, gates scenario controls, and survives a reload', { timeout: CALC_TIMEOUT_MS }, async () => {
   const ctx = await browser.newContext();
+  // Intermediate/Advanced pre-wake the Lua worker (Batch 9): answer its /health here instead of the real host.
+  await ctx.route(`${RENDER_URL}/**`, (route) => route.fulfill({
+    status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: '{"status":"ok"}',
+  }));
   const app = await ctx.newPage();
   app.setDefaultTimeout(CALC_TIMEOUT_MS);
   const state = () => app.evaluate(() => ({
@@ -475,7 +481,7 @@ test('Ranking check explains Lua vs WASM top picks, and the AutoConfig plan runs
   const app = await browser.newPage();
   app.setDefaultTimeout(CALC_TIMEOUT_MS);
   app.on('pageerror', (err) => console.error('pageerror (app):', err));
-  await app.route('https://pob2-workbench-worker.onrender.com/**', async (route) => {
+  await app.route(`${RENDER_URL}/**`, async (route) => {
     const req = route.request();
     const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, Authorization' };
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });

@@ -1091,7 +1091,7 @@
           <span id="renderModalBadge" class="tag-chip">Standby</span>
         </div>
         <p class="panel-desc" style="margin:0.35rem 0 0.75rem">
-          Routes calculations to the live native <code>LuaJIT 2.1</code> Docker worker at <code>pob2-workbench-worker.onrender.com</code>. Useful for offloading RAM on older/mobile devices or cross-checking native LuaJIT vs. WASM results.
+          Routes calculations to the live native <code>LuaJIT 2.1</code> Docker worker at <code>pob2-workbench-worker.onrender.com</code>. Useful for offloading RAM on older/mobile devices or cross-checking native LuaJIT vs. WASM results. The free host sleeps after 15 min idle, so the first request after that takes about a minute.
         </p>
         <div class="export-actions" style="margin-top:0">
           <button type="button" class="btn btn-primary btn-sm" id="btnUseRenderWorker">Use Render LuaJIT Server</button>

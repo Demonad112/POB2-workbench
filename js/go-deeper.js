@@ -56,7 +56,7 @@
 
   let build = null;
   let quickPromise = null; // one WASM calc per loaded build, shared by both cards
-  const state = {}; // per card: { running, controller, timer }
+  const state = {}; // per card: { controller, ticker }
 
   function num(v) {
     const n = Number(v);
@@ -207,7 +207,7 @@
   function stop(key) {
     const s = state[key];
     if (!s) return;
-    if (s.timer) clearInterval(s.timer);
+    if (s.ticker) s.ticker.stop();
     if (s.controller) s.controller.abort();
     delete state[key];
   }
@@ -237,45 +237,121 @@
     return /Failed to fetch|NetworkError|Load failed/i.test(String((err && err.message) || err || ''));
   }
 
-  // A sleeping host answers its wake-up requests with a bare 502 (no CORS headers), which the browser reports as a
-  // network error. Treat those as "waking" and retry inside one ~90 s budget (outline §5) before giving up.
-  // call(timeoutMs) issues one request; every Go deeper Lua call goes through here.
-  async function withWake(call, signal, onWaking) {
+  // Engine phase from the worker's /health (Batch 9): "starting" while the daemon boots or the boot warmup still
+  // holds it, else "running". No health (an old worker, a mock, or no answer) reads as "running".
+  const STARTING_WARMUP = ['pending', 'booting', 'running'];
+  function enginePhase(health) {
+    if (!health || typeof health !== 'object') return 'running';
+    if (health.daemon_alive === false) return 'starting';
+    if (health.warmup && STARTING_WARMUP.includes(health.warmup.state)) return 'starting';
+    return 'running';
+  }
+
+  // The wait hint in brackets, from this host's recent runs when /health reports them (worker `recent`, ms).
+  const DEFAULT_WAIT = 'usually about 45 s; the first run after the engine has been idle can take up to 90 s';
+  function waitEstimate(health) {
+    const recent = (health && health.recent) || {};
+    const secs = (ms) => Math.max(1, Math.round(ms / 1000));
+    const ok = (ms) => Number.isFinite(ms) && ms > 0;
+    if (enginePhase(health) === 'starting') {
+      return ok(recent.cold_ms_median)
+        ? `starting up; recent first runs took about ${secs(recent.cold_ms_median)} s`
+        : 'starting up; the first run after a wake usually takes under a minute';
+    }
+    if (ok(recent.warm_ms_median)) return `the engine is warm; recent runs took about ${secs(recent.warm_ms_median)} s each`;
+    return DEFAULT_WAIT;
+  }
+
+  const PHASE_WORDS = {
+    connecting: 'Contacting the Lua engine…',
+    waking: 'Waking the Lua engine (the free host sleeps after 15 min idle)…',
+    starting: 'Starting PoB in Lua…',
+    retrying: 'Waking the Lua engine, retrying…',
+  };
+  const WAKE_HINT_MS = 3000; // a /health slower than this means the host was asleep
+
+  function abortPromise(signal) {
+    return new Promise((_, reject) => {
+      if (signal.aborted) reject(new Error('aborted'));
+      else signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+    });
+  }
+
+  // Ask /health first (it wakes a sleeping host and says whether PoB is still booting), inside the same budget.
+  async function engineHealth(deadline, signal, onPhase) {
+    const eng = global.PoB2LiveEngine;
+    if (!eng.warmUp) return null;
+    onPhase('connecting', null);
+    const slow = setTimeout(() => onPhase('waking', null), WAKE_HINT_MS);
+    try {
+      const res = await Promise.race([
+        eng.warmUp(undefined, { maxAgeMs: 10000, timeoutMs: Math.max(1000, deadline - Date.now()) }),
+        abortPromise(signal),
+      ]);
+      return (res && res.health) || null;
+    } catch (err) {
+      if (signal.aborted) throw err;
+      return null;
+    } finally {
+      clearTimeout(slow);
+    }
+  }
+
+  // A sleeping host can answer with a bare 502 (no CORS headers), which the browser reports as a network error.
+  // Treat those as "waking" and retry inside one ~90 s budget (outline §5) before giving up.
+  // call(timeoutMs) issues one request; every Go deeper Lua call goes through here. onPhase(phase, health).
+  async function withWake(call, signal, onPhase) {
     const budget = global.PoB2LiveEngine.GO_DEEPER_TIMEOUT_MS || 90000;
     const deadline = Date.now() + budget;
+    const health = await engineHealth(deadline, signal, onPhase);
+    onPhase(enginePhase(health), health);
     for (;;) {
       try {
         return await call(Math.max(1000, deadline - Date.now()));
       } catch (err) {
         if (signal.aborted || !isNetworkError(err)) throw err;
         if (Date.now() + 5000 >= deadline) throw new Error(`Worker request timed out after ${Math.round(budget / 1000)}s`);
-        onWaking();
+        onPhase('retrying', health);
         await new Promise((r) => setTimeout(r, 5000));
         if (signal.aborted) throw err;
       }
     }
   }
 
-  function deepCalcWithWake(xml, overrides, signal, onWaking) {
-    return withWake((timeoutMs) => global.PoB2LiveEngine.runDeepCalc(xml, overrides, { signal, timeoutMs }), signal, onWaking);
+  function deepCalcWithWake(xml, overrides, signal, onPhase) {
+    return withWake((timeoutMs) => global.PoB2LiveEngine.runDeepCalc(xml, overrides, { signal, timeoutMs }), signal, onPhase);
   }
 
-  function deepRequestWithWake(path, body, signal, onWaking) {
-    return withWake((timeoutMs) => global.PoB2LiveEngine.runDeepRequest(path, body, { signal, timeoutMs }), signal, onWaking);
+  function deepRequestWithWake(path, body, signal, onPhase) {
+    return withWake((timeoutMs) => global.PoB2LiveEngine.runDeepRequest(path, body, { signal, timeoutMs }), signal, onPhase);
   }
 
-  // Progress ticker shared by the Batch 6 areas: returns { setWaking, stop }.
+  // Progress ticker shared by every Go deeper area: returns { phase(name, health), stop }.
   function ticker(status, what) {
     const started = Date.now();
-    let waking = false;
+    let phase = 'running';
+    let health = null;
     const tick = () => {
       const s = Math.round((Date.now() - started) / 1000);
-      status.innerHTML = `<span class="gd-spinner" aria-hidden="true"></span> ${waking ? 'Waking the Lua engine, retrying…' : esc(what)} ${s} s <span class="gd-hint">(usually about 45 s; the first run after the engine has been idle can take up to 90 s)</span>`;
+      const words = PHASE_WORDS[phase] || what;
+      status.innerHTML = `<span class="gd-spinner" aria-hidden="true"></span> ${esc(words)} ${s} s <span class="gd-hint">(${esc(waitEstimate(health))})</span>`;
     };
     tick();
     const timer = setInterval(tick, 1000);
-    return { setWaking: () => { waking = true; tick(); }, stop: () => clearInterval(timer) };
+    return {
+      phase: (p, h) => { phase = p; if (h) health = h; tick(); },
+      stop: () => clearInterval(timer),
+    };
   }
+
+  // Pre-wake on intent (Batch 9): hovering or focusing a Go deeper button, or loading a build / switching level at
+  // Intermediate or above. Not at Beginner, and never on page load, so the shared 750 free hours aren't spent on visits
+  // that never reach Lua. warmUp() dedupes for a few minutes.
+  function prewake() {
+    const eng = global.PoB2LiveEngine;
+    if (build && eng && eng.warmUp) eng.warmUp();
+  }
+  const levelWantsLua = () => ['intermediate', 'advanced'].includes(document.documentElement.dataset.level);
 
   async function run(key) {
     if (!build || !build.raw_xml || !global.PoB2LiveEngine) return;
@@ -288,16 +364,9 @@
     const status = root.querySelector('[data-gd-status]');
     const result = root.querySelector('[data-gd-result]');
     const controller = new AbortController();
-    const started = Date.now();
     btn.disabled = true;
-    let waking = false;
-    const tick = () => {
-      const s = Math.round((Date.now() - started) / 1000);
-      const what = waking ? 'Waking the Lua engine, retrying…' : 'Running full PoB in Lua…';
-      status.innerHTML = `<span class="gd-spinner" aria-hidden="true"></span> ${what} ${s} s <span class="gd-hint">(usually about 45 s; the first run after the engine has been idle can take up to 90 s)</span>`;
-    };
-    tick();
-    state[key] = { controller, timer: setInterval(tick, 1000) };
+    const t = ticker(status, 'Running full PoB in Lua…');
+    state[key] = { controller, ticker: t };
 
     // Quick (WASM) first if it isn't there yet, so a Lua failure still leaves the Quick number on the card.
     const quickRun = quick().then((calc) => {
@@ -308,7 +377,7 @@
     }, () => null);
     try {
       const [deepCalc, q] = await Promise.all([
-        deepCalcWithWake(myBuild.raw_xml, overrides, controller.signal, () => { waking = true; tick(); }),
+        deepCalcWithWake(myBuild.raw_xml, overrides, controller.signal, t.phase),
         quickRun,
       ]);
       if (myBuild !== build) return;
@@ -328,10 +397,8 @@
       status.innerHTML = `<span class="gd-error">${esc(plainError(err))}</span> <button type="button" class="btn btn-ghost btn-sm" data-gd-retry>Retry</button>`;
       status.querySelector('[data-gd-retry]').addEventListener('click', () => run(key));
     } finally {
-      if (state[key] && state[key].controller === controller) {
-        clearInterval(state[key].timer);
-        delete state[key];
-      }
+      t.stop();
+      if (state[key] && state[key].controller === controller) delete state[key];
       if (myBuild === build) btn.disabled = false;
     }
   }
@@ -483,8 +550,8 @@
     const signal = controller.signal;
     btn.disabled = true;
     const t = ticker(status, 'Re-running the top picks in full PoB (Lua)…');
-    state.rank = { controller, timer: null };
-    const call = (body) => deepRequestWithWake('/api/workbench', { ...body, xml: myBuild.raw_xml }, signal, t.setWaking);
+    state.rank = { controller };
+    const call = (body) => deepRequestWithWake('/api/workbench', { ...body, xml: myBuild.raw_xml }, signal, t.phase);
     try {
       const review = await call({ operation: 'review' });
       const groups = review.groups || [];
@@ -624,9 +691,9 @@
     const controller = new AbortController();
     btn.disabled = true;
     const t = ticker(status, 'Planning combat settings in full PoB (Lua)…');
-    state.config = { controller, timer: null };
+    state.config = { controller };
     try {
-      const plan = await deepRequestWithWake('/autoconfig/plan', { xml: myBuild.raw_xml, locks: {}, overrides: {} }, controller.signal, t.setWaking);
+      const plan = await deepRequestWithWake('/autoconfig/plan', { xml: myBuild.raw_xml, locks: {}, overrides: {} }, controller.signal, t.phase);
       if (myBuild !== build) return;
       const sum = summarisePlan(plan);
       root.querySelector('[data-gd-result]').hidden = false;
@@ -652,6 +719,7 @@
   function onBuildLoaded(b) {
     if (b === build) return;
     build = b;
+    if (typeof document !== 'undefined' && levelWantsLua()) prewake();
     quickPromise = null;
     Object.keys(CARDS).forEach(reset);
     ['rank', 'config'].forEach(stop);
@@ -666,10 +734,15 @@
     }
   }
 
-  if (typeof document !== 'undefined') document.addEventListener('pob2:level', applyLevel);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('pob2:level', () => { applyLevel(); if (levelWantsLua()) prewake(); });
+    const onIntent = (e) => { if (e.target && e.target.closest && e.target.closest('[data-gd-run]')) prewake(); };
+    document.addEventListener('pointerover', onIntent);
+    document.addEventListener('focusin', onIntent);
+  }
   global.PoB2GoDeeper = {
     onBuildLoaded, run, offerRankCheck, runRankCheck, runConfigPlan,
-    explainRanking, summarisePlan, _deltaLine: deltaLine, _mainSkillDps: mainSkillDps,
+    explainRanking, summarisePlan, waitEstimate, _deltaLine: deltaLine, _mainSkillDps: mainSkillDps,
   };
-  if (typeof module !== 'undefined' && module.exports) module.exports = { explainRanking, summarisePlan, PRESETS };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { explainRanking, summarisePlan, PRESETS, waitEstimate, enginePhase };
 })(typeof window !== 'undefined' ? window : globalThis);

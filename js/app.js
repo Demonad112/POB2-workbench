@@ -1726,7 +1726,7 @@
       if (dot) dot.classList.toggle('is-connected', mode === 'http' || wasmReady || mode === 'wasm');
 
       const renderBadge = $('renderModalBadge');
-      const isRenderActive = Boolean(cfg.endpoint && cfg.endpoint === (PoB2LiveEngine.HOSTED_RENDER_ENDPOINT || 'https://pob2-workbench-worker.onrender.com'));
+      const isRenderActive = Boolean(cfg.endpoint && cfg.endpoint === PoB2LiveEngine.HOSTED_RENDER_ENDPOINT);
       if (renderBadge) {
         renderBadge.textContent = isRenderActive ? 'Active' : 'Standby';
         renderBadge.className = isRenderActive ? 'tag-chip tag-safe' : 'tag-chip';
@@ -1822,7 +1822,7 @@
 
     if ($('btnUseRenderWorker')) {
       $('btnUseRenderWorker').addEventListener('click', () => {
-        const url = PoB2LiveEngine.HOSTED_RENDER_ENDPOINT || 'https://pob2-workbench-worker.onrender.com';
+        const url = PoB2LiveEngine.HOSTED_RENDER_ENDPOINT;
         PoB2LiveEngine.saveConfig(url, '');
         if (PoB2LiveEngine.warmUp) PoB2LiveEngine.warmUp(url);
         if ($('engineEndpointInput')) $('engineEndpointInput').value = url;
@@ -1830,7 +1830,7 @@
         refreshEngineStatusUi();
         const resEl = $('engineTestResult');
         resEl.style.color = '#8ee0b2';
-        resEl.textContent = 'Switched to Hosted Render LuaJIT Server. Note: first request after 15 min idle may take ~45–60s to wake.';
+        resEl.textContent = 'Switched to Hosted Render LuaJIT Server. Note: the free host sleeps after 15 min idle; the first request after that can take about a minute (wake, then PoB starts).';
       });
     }
 
@@ -1850,8 +1850,8 @@
       $('btnTestRenderQuick').addEventListener('click', async () => {
         const resEl = $('engineTestResult');
         resEl.style.color = '#9c9689';
-        resEl.textContent = 'Pinging Render worker /health (may take ~45s if waking from sleep)...';
-        const res = await PoB2LiveEngine.testConnection(PoB2LiveEngine.HOSTED_RENDER_ENDPOINT || 'https://pob2-workbench-worker.onrender.com', '');
+        resEl.textContent = 'Pinging Render worker /health (about 20–30 s if it is waking from sleep)...';
+        const res = await PoB2LiveEngine.testConnection(PoB2LiveEngine.HOSTED_RENDER_ENDPOINT, '');
         if (res.ok) {
           resEl.style.color = '#8ee0b2';
           const d = res.data || {};
@@ -1859,7 +1859,8 @@
           const warm = d.daemon_alive || d.workbench_daemon_alive ? 'warm' : 'idle';
           const hits = Number.isFinite(d.cache_hits) ? ` (${d.cache_hits} hits)` : '';
           const up = Number.isFinite(d.uptime_sec) ? ` · up ${Math.floor(d.uptime_sec / 60)}m` : '';
-          resEl.textContent = `Render LuaJIT Online: ${d.engine || 'PathOfBuilding-PoE2'} (${commits || 'ok'} · daemon ${warm} · cache ${d.cached_builds ?? 0}${hits}${up})`;
+          const wu = d.warmup && d.warmup.state ? ` · warmup ${d.warmup.state}` : '';
+          resEl.textContent = `Render LuaJIT Online: ${d.engine || 'PathOfBuilding-PoE2'} (${commits || 'ok'} · daemon ${warm}${wu} · cache ${d.cached_builds ?? 0}${hits}${up})`;
         } else {
           resEl.style.color = '#f4a4a1';
           resEl.textContent = res.error;
