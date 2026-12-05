@@ -6,13 +6,16 @@ PoB2 5b1fd93, src/Modules/CalcOffence.lua:5568-5588, for each ailment X in Heavy
     threshold_X = floor(monsterPoiseThresholdTable[env.enemyLevel] * enemy PoiseThreshold MORE/INC product)
     BuildupAvg_X = poiseAvg_X * DamageScale_X / threshold_X * (1 + INC/100) * MORE * 100
 
-poiseAvg is built from the per-type HitAverage/CritAverage (pre-mitigation: EffMult is applied only to min/max,
-:5081-5092), so neither enemy level nor boss tier changes it. Both only move threshold_X. Therefore, for every skill row:
+poiseAvg is built from the per-type HitAverage/CritAverage, which already include the enemy's resist, penetration and
+damage-taken multiplier (CalcOffence.lua:4373-4391). Boss tiers and enemy level move those mitigation inputs too, so this
+file pins them with explicit config (an explicit input wins over a tier's placeholder), as test_workbench.py does. With
+mitigation pinned, None and Pinnacle differ only in the PoiseThreshold MORE mods, and level differs only in
+monsterPoiseThresholdTable[level] (and armour/evasion, also pinned). Then, for every skill row:
 
   1. BuildupAvg_X * threshold_X is the same at every enemy level and every boss tier (within the 4-decimal rounding of
      headless_calc.lua's collectStunAilment). This is checked across enemyLevel 1/60/85 x enemyIsBoss None/Pinnacle.
   2. A buildup that is 0 in one scenario is 0 in all of them (0 comes from no hit / Cannot<X> / no source type, none of
-     which depend on the enemy).
+     which depend on the enemy once mitigation is pinned).
   3. threshold_X rises with enemy level (monsterPoiseThresholdTable is increasing) under a fixed tier, so an explicit
      enemyLevel override actually reached env.enemyLevel. PoB's Pinnacle tier only sets a level *placeholder*
      (ConfigOptions.lua:2078), which an explicit input wins over (ConfigTab.lua:1160).
@@ -35,6 +38,14 @@ import zlib
 KEYS = ("HeavyStun", "Freeze", "Electrocute", "Pin")
 LEVELS = (1, 60, 85)  # 85 is data.misc.MaxEnemyLevel at 5b1fd93; the worker caps there too.
 TIERS = ("None", "Pinnacle")
+# Everything a tier or level changes besides the poise threshold (ConfigOptions.lua:2015-2130), held fixed. Uber is
+# excluded: its enemy DamageTaken MORE -70 (ConfigOptions.lua:2088) scales hit damage, so buildup, by 0.3; test_workbench.py
+# checks that ratio.
+PIN_MITIGATION = {
+    "enemyFireResist": 10, "enemyColdResist": 10, "enemyLightningResist": 10, "enemyChaosResist": 10,
+    "enemyArmour": 1000, "enemyEvasion": 1000, "enemyPhysicalOverwhelm": 0,
+    "enemyFirePen": 0, "enemyColdPen": 0, "enemyLightningPen": 0,
+}
 PINNACLE_PRODUCT = (1 + 500 / 100) * (1 + 838 / 100)  # ConfigOptions.lua:2066-2067
 ROUND = 0.00005  # collectStunAilment rounds to 4 decimals: |reported - true| <= 0.5e-4
 
@@ -95,7 +106,7 @@ def check_fixture(soft, endpoint, name, xml):
     for tier in TIERS:
         for level in LEVELS:
             scenario = f"{name} {tier} L{level}"
-            res = soft.run(scenario, lambda t=tier, lv=level: calc(endpoint, xml, {"enemyIsBoss": t, "enemyLevel": lv}))
+            res = soft.run(scenario, lambda t=tier, lv=level: calc(endpoint, xml, {**PIN_MITIGATION, "enemyIsBoss": t, "enemyLevel": lv}))
             if res is None:
                 continue
             poise = res.get("enemy_poise")

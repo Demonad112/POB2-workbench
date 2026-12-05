@@ -3,19 +3,28 @@
 Principle (owner, 2026-12-05): the workbench is a general PoB2 tool. Validate every calc with PoB2's own formulas and
 invariants over the corpus, never against the default sample build. Source of truth: PoB2 `5b1fd93`.
 
-## In flight
+## Delivery (one PR)
+Sonnet's PR #46 (`claude/stun-buildup-per-skill`) went red on one bad check, and Sonnet stopped. The parent session took
+its four commits as-is onto `claude/festive-johnson-x8jxh2` and added:
+- **Removed the check that read keys scan rows don't carry:** `test_workbench.py` "no hit damage → no buildup" looked
+  for `<Type>HitAverage`, which scan rows don't have, so it gave 55 false failures. The rule is right; it moves to
+  follow-up 2 below.
+- **New `worker/test_stun_invariants.py`:** per row, across enemyLevel 1/60/85 × None/Pinnacle, with enemy mitigation
+  pinned, it checks:
+  - buildup × threshold is invariant,
+  - a 0 stays 0,
+  - the threshold rises with level,
+  - Pinnacle/None follows the MORE 500 × 838 product.
 
-| PR | Branch | Scope | Owner |
-|---|---|---|---|
-| A | `claude/stun-buildup-per-skill` | Plan steps 1–2: per-row `groups[].stun_ailment` and top-level `enemy_poise` in `/api/calc`; the DPS card's stun line reads the same row as its DPS number and lists every ailment above 0. Step 3 tier/threshold invariants, plus conversion of the build-specific checks in `test_workbench.py`, `smoke_test.py` and `test_autoconfig.py` to corpus-wide checks. Step 4 unit tests. Step 5 memo. | Sonnet session (stops after opening the draft PR; doesn't watch it) |
-| B | `claude/festive-johnson-x8jxh2`, stacked on A | `worker/test_stun_invariants.py`: per row, across enemyLevel 1/60/85 × None/Pinnacle, buildup × threshold is invariant, zero stays zero, the threshold rises with level, and Pinnacle/None matches the MORE 500 × MORE 838 product. CI step in the `docker` job. This memo. | Parent session |
+  It runs as a CI step in the `docker` job.
+- This memo.
 
-## Merge order and gates
-1. A is pushed. The parent rebases B onto A, checks the field names (`enemy_poise`, `groups[].stun_ailment`, keyed by `group` + `active`), and opens B as a draft against A's branch.
-2. The parent watches both PRs' CI (`unit`, `wasm-e2e`, `docker`) and fixes failures on A as follow-up commits. One re-run is allowed for LuaJIT exit −11. No test is skipped or loosened to get green.
-3. When A is green: mark it ready, squash-merge, add its build-log row.
-4. Rebase B onto the new `main` (`git rebase --onto origin/main <A's old tip> B`) and retarget it to `main`. When it's green, mark it ready, squash-merge, add its build-log row.
-5. If B fails because A's output breaks an invariant, that's a finding. Fix the worker on B, or record it here; don't relax the check.
+That PR supersedes #46, which is closed with a pointer. Gates: `unit`, `wasm-e2e` and `docker` green (one re-run for
+LuaJIT exit −11), nothing skipped or loosened, a build-log row, then a squash-merge (owner approved, 2026-12-05).
+
+Correction to the original plan: per-type `HitAverage` is **post-mitigation** (`CalcOffence.lua:4373-4391`). So buildup
+moves with enemy resist/armour/damage taken, not only with the threshold. Uber is ×0.3 buildup against Pinnacle (its
+DamageTaken MORE −70), not equal to it. Both invariant suites pin mitigation for this reason.
 
 ## Not done (needs owner go-ahead; each is its own PR)
 1. **Linearity invariant** (plan step 3.5): with a What-If "100% more damage", buildup should double (except where crit or conversion changes). `what_if_results` don't return buildup, so it needs the worker to add `stun_ailment` to each What-If result. That's small and Lua-only.
