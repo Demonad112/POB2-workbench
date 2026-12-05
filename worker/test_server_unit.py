@@ -477,6 +477,14 @@ class TestHttpEndpoints(unittest.TestCase):
             _, f = self._post_capturing_log("/autoconfig/apply", {"xml": SAMPLE_XML})
         self.assertEqual(f["lua_ms"], "groups:80,load:250,plan:180")
 
+    def test_timing_log_flattens_nested_plan_phases(self):
+        def fake_request(op, xml_text, extra=None, **_kw):
+            server.DAEMON._tls.stats = {"daemon_op": op, "cache_hit": False, "calls_since_boot": 2}
+            return {"groups": [], "timings_ms": {"plan": 180, "plan_phases": {"probe_recalc": 120, "catalogue": 9}}}
+        with mock.patch.object(server.DAEMON, "request", side_effect=fake_request):
+            _, f = self._post_capturing_log("/autoconfig/apply", {"xml": SAMPLE_XML})
+        self.assertEqual(f["lua_ms"], "plan:180,plan_phases.catalogue:9,plan_phases.probe_recalc:120")
+
     def test_timing_log_omits_lua_timings_on_cache_hit(self):
         def fake_request(op, xml_text, extra=None, **_kw):
             server.DAEMON._tls.stats = {"daemon_op": op, "cache_hit": True}

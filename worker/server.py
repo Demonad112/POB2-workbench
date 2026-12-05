@@ -590,6 +590,17 @@ def analysis_options(p):
     return dict(analysis=True, include_groups=p.get("include_groups") is True, auto_config=auto, catalog=p.get("catalog") is True, trials=trials, overrides=overrides, full_dps=full, full_dps_groups=indices, measure=measure)
 
 
+
+def format_lua_timings(timings: dict) -> str:
+    """Flatten timings_ms for the [timing] line: nested phases print as parent.child:ms."""
+    parts = []
+    for key, value in sorted(timings.items()):
+        if isinstance(value, dict):
+            parts.extend(f"{key}.{k}:{v}" for k, v in sorted(value.items()))
+        else:
+            parts.append(f"{key}:{value}")
+    return ",".join(parts)
+
 class WorkerHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         # Structured minimal server logs
@@ -737,7 +748,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
         }
         # Per-phase Lua CPU ms (apply only). A cache hit returns the stored result's timings, so skip them there.
         if self._resp_lua_timings and state != "cache":
-            fields["lua_ms"] = ",".join(f"{k}:{v}" for k, v in sorted(self._resp_lua_timings.items()))
+            fields["lua_ms"] = format_lua_timings(self._resp_lua_timings)
         print("[timing] " + " ".join(f"{k}={v}" for k, v in fields.items()), flush=True)
 
     def _handle_post(self, path: str):
