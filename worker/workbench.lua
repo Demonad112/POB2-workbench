@@ -148,6 +148,12 @@ local function clearInputs(values)
   for k, v in pairs(values) do input[k] = v end
 end
 
+-- Numeric overlay keys (mirrors NUMERIC_OPTIONS in workbench_request.py). M.run sets validateOverrides.
+local NUMERIC_OVERLAY = {
+  enemyLevel = true, enemyFireResist = true, enemyColdResist = true, enemyLightningResist = true, enemyChaosResist = true,
+}
+local validateOverrides
+
 local function configure(imported, overlay, trial)
   clearInputs(imported)
   local config = build.configTab
@@ -160,6 +166,10 @@ local function configure(imported, overlay, trial)
       end
     elseif control and type(value) == "boolean" then
       valid = config:GetDefaultState(key, "boolean") == false or type(imported[key]) == "boolean"
+    elseif control and type(value) == "number" and NUMERIC_OVERLAY[key] and validateOverrides then
+      -- Numeric enemy settings (level, resists): PoB's own option type check, as /api/calc does.
+      value = validateOverrides({ [key] = value })[key]
+      valid = type(value) == "number"
     end
     if not valid then error("Unsupported configuration value.") end
     config.input[key] = value
@@ -589,6 +599,7 @@ local function saveBuild()
 end
 
 function M.run(request, autoConfig)
+  validateOverrides = function(map) return autoConfig().validateOverrides(map) end
   M.load(request.xml)
   local imported = copy(build.configTab.input)
   if request.operation == "apply" then

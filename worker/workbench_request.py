@@ -8,6 +8,15 @@ BOOLEAN_OPTIONS = {
     "conditionCritRecently", "conditionKilledRecently", "conditionEnemyOnProfaneGround",
     "conditionUsedSkillRecently", "conditionAttackedRecently", "conditionCastSpellRecently", "conditionHitRecently",
 }
+# Numeric enemy settings the Scenario presets use (docs/plans/scenario-presets.md). PoB's ConfigOptions types:
+# enemyLevel is "count", the resists are "countAllowZero"; autoconfig_engine.validateOverrides re-checks them in Lua.
+NUMERIC_OPTIONS = {
+    "enemyLevel": (1, 100),
+    "enemyFireResist": (-200, 100),
+    "enemyColdResist": (-200, 100),
+    "enemyLightningResist": (-200, 100),
+    "enemyChaosResist": (-200, 100),
+}
 
 
 def require(condition, message):
@@ -24,6 +33,9 @@ def overlay(values):
     for key, value in values.items():
         if key == "enemyIsBoss":
             require(value in ("None", "Boss", "Pinnacle", "Uber"), "Unknown enemy type.")
+        elif key in NUMERIC_OPTIONS:
+            low, high = NUMERIC_OPTIONS[key]
+            require(type(value) in (int, float) and low <= value <= high, f"Invalid value for {key}.")
         else:
             require(key in BOOLEAN_OPTIONS and type(value) is bool, "Unsupported configuration override.")
 

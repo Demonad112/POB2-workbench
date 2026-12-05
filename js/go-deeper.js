@@ -13,7 +13,8 @@
   const BOSS_LABELS = { None: 'a normal monster', Boss: 'a standard boss', Pinnacle: 'a Pinnacle boss', Uber: 'an Uber Pinnacle boss' };
 
   // Scenario presets (docs/plans/scenario-presets.md). Native PoB config keys only (D14/D21); ids of the first four equal
-  // their enemyIsBoss value. `rank` presets use enemyIsBoss alone, the only override workbench_request.overlay accepts.
+  // their enemyIsBoss value. Every preset can drive the ranking check: workbench_request.overlay accepts enemyIsBoss,
+  // enemyLevel and the four enemy resists (Batch 12).
   const ELE = (n) => ({ enemyFireResist: n, enemyColdResist: n, enemyLightningResist: n });
   const PRESETS = [
     { id: '', label: "Build's saved config", overrides: {}, rank: true,
@@ -26,11 +27,11 @@
       copy: "An endgame Guardian or Pinnacle boss: +50% elemental resistances and it hits harder and penetrates. The usual test for 'can I beat this fight?'." },
     { id: 'Uber', label: 'Uber Pinnacle boss', overrides: { enemyIsBoss: 'Uber' }, rank: true, words: 'against an Uber Pinnacle boss',
       copy: "The hardest tier: Pinnacle resistances, tougher defences, 70% less damage taken, and the biggest hits. If you survive this, you survive anything." },
-    { id: 'Pinnacle85', label: 'Pinnacle boss, level 85', overrides: { enemyIsBoss: 'Pinnacle', enemyLevel: 85 }, words: 'against a level-85 Pinnacle boss',
+    { id: 'Pinnacle85', label: 'Pinnacle boss, level 85', overrides: { enemyIsBoss: 'Pinnacle', enemyLevel: 85 }, rank: true, words: 'against a level-85 Pinnacle boss',
       copy: "A Pinnacle boss at the maximum enemy level (85). It is harder to evade and hits harder than the level the game assumes for your character." },
-    { id: 'Unresisted', label: 'Unresisted enemy (0% resists)', overrides: { enemyIsBoss: 'Pinnacle', ...ELE(0) }, words: 'against an enemy with 0% elemental resistance',
+    { id: 'Unresisted', label: 'Unresisted enemy (0% resists)', overrides: { enemyIsBoss: 'Pinnacle', ...ELE(0) }, rank: true, words: 'against an enemy with 0% elemental resistance',
       copy: "A Pinnacle boss with its resistances stripped to 0%. Shows how much of your damage the boss's resistances are eating; fire, cold and lightning builds gain the most." },
-    { id: 'CappedRes', label: 'Heavily resistant boss (75% resists)', overrides: { enemyIsBoss: 'Pinnacle', ...ELE(75) }, words: 'against a boss with 75% elemental resistance',
+    { id: 'CappedRes', label: 'Heavily resistant boss (75% resists)', overrides: { enemyIsBoss: 'Pinnacle', ...ELE(75) }, rank: true, words: 'against a boss with 75% elemental resistance',
       copy: "A Pinnacle boss pushed to the resistance cap. Shows how well your damage holds up when the target soaks up your element; penetration matters here." },
   ];
   const presetById = (id) => PRESETS.find((p) => p.id === id) || PRESETS[0];
@@ -543,7 +544,8 @@
     const myBuild = build;
     const myData = rankData;
     const picks = rankPicks.slice();
-    const boss = isAdvanced() ? presetById(root.querySelector('[data-gd-boss]').value).overrides.enemyIsBoss || '' : '';
+    const overlay = isAdvanced() ? { ...presetById(root.querySelector('[data-gd-boss]').value).overrides } : {};
+    const scenario = Object.keys(overlay).length ? scenarioWords(overlay) : '';
     const btn = root.querySelector('[data-gd-run]');
     const status = root.querySelector('[data-gd-status]');
     const controller = new AbortController();
@@ -572,7 +574,6 @@
         else lua[p.name] = { error: `it can't replace ${replaced.name} in this group` };
       });
       if (edits.length) {
-        const overlay = boss ? { enemyIsBoss: boss } : {};
         const cmp = await call({ operation: 'compare', profiles: { mapping: {}, boss: overlay }, candidates: edits });
         const base = (cmp.baselines && cmp.baselines.boss) || {};
         const metric = Number(base.CombinedDPS) > 0 ? 'CombinedDPS' : 'FullDPS';
@@ -585,7 +586,7 @@
         root.dataset.luaRev = cmp.pob_commit ? String(cmp.pob_commit).slice(0, 7) : DEFAULT_REV;
       }
       if (myBuild !== build || myData !== rankData) return;
-      const ex = explainRanking(picks, lua, { scenario: boss ? scenarioWords({ enemyIsBoss: boss }) : '', replaced: replaced.name });
+      const ex = explainRanking(picks, lua, { scenario, replaced: replaced.name });
       renderRankResult(root, ex);
       status.innerHTML = '';
     } catch (err) {
