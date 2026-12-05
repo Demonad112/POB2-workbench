@@ -316,11 +316,13 @@ def check(corpus, endpoint):
             soft(all(math.isclose(r["stun_ailment"][k], expected[k], abs_tol=1e-4) for k in STUN_KEYS),
                  label(f"row {r['group']}.{r['active']} stun_ailment equals the scan row's PoB *BuildupAvg"),
                  (r["stun_ailment"], expected))
-            # Freeze is built from cold hit damage only (data.buildupTypes.Freeze), so no cold hit means no Freeze.
-            if raw and not raw.get("ColdHitAverage") and not raw.get("ColdCritAverage"):
-                soft(r["stun_ailment"]["Freeze"] == 0, label(f"row {r['group']}.{r['active']} has no cold hit and no Freeze"),
+            # CalcOffence only writes buildup when skillFlags.hit is set, so a row with no hit damage at all has none.
+            # (Freeze is not cold-only: *CanFreeze flags let other damage types build it, so no per-type claim is made.)
+            hit_types = ("Physical", "Lightning", "Cold", "Fire", "Chaos")
+            if raw and not any(raw.get(f"{t}HitAverage") or raw.get(f"{t}CritAverage") for t in hit_types):
+                soft(all(v == 0 for v in r["stun_ailment"].values()), label(f"row {r['group']}.{r['active']} has no hit damage and no buildup"),
                      r["stun_ailment"])
-                soft.applied("freeze_zero", name)
+                soft.applied("no_hit_no_buildup", name)
 
         # Tiers at a pinned level and pinned enemy mitigation.
         per_tier = {}
@@ -365,7 +367,7 @@ def check(corpus, endpoint):
         soft.run(f"corpus {name}", lambda name=name: check_build(name))
 
     # A conditional invariant must have had something to check somewhere in the corpus, or it proves nothing.
-    for invariant in ("scope", "on_minus_off", "support", "gear", "explicit_config", "what_if_hit", "freeze_zero", "stun_tiers"):
+    for invariant in ("scope", "on_minus_off", "support", "gear", "explicit_config", "what_if_hit", "no_hit_no_buildup", "stun_tiers"):
         soft(bool(soft.exercised.get(invariant)), f"conditional invariant '{invariant}' ran on at least one fixture",
              soft.exercised)
     print("conditional invariants ran on:", {k: v for k, v in sorted(soft.exercised.items())})
