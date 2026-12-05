@@ -23,6 +23,12 @@ _Snapshot of the grilling session on [feature-first-plan.md](feature-first-plan.
 | D13 | Ranking owner | **WASM owns gear and support ranking** (`support_ranker`, `test_item`, `suggest_upgrade`). **Lua checks it:** "Go deeper" re-runs the top picks in workbench `compare`, under the chosen scenario, to confirm or reorder them. This is one of the "1–2 more" go-deeper features. The other is the **autoconfig plan** (Lua-only already). | Settles the overlap flagged in report §5. |
 | D14 | Scenario override path | **Merge into `autoconfig_engine.lua`.** Move the validated arbitrary-`varControls` overrides from `native_analysis.lua` into it. An unknown or unsupported lock key raises an error instead of being silently ignored. Fix the type check so list options (`deliriousPercentage`) are accepted. Then retire `analysis:true`, `native_analysis.lua`, the legacy `autoconfig.lua` and `groups_lib.lua`. | One config engine for scenarios. |
 | D15 | Go-deeper UX | **A per-card button plus Δ.** Only the paired cards (EHP, skill DPS, ranking, validation) get a "Go deeper (~45 s)" button. While it runs, the card shows progress. Afterwards it shows **Quick → In-depth** with a plain-words delta (e.g. "Confirmed within 0.1%", "Against a Pinnacle boss: −31% DPS") and a small engine/revision label. There is no global deep-run button and no separate Lua tab. | Fits D5 (layout unchanged) and D9 (pairing). |
+| D16 | Hosting | **Decided in a separate research chat** (prompt in §6). Render free stays the interim host. Criteria: free tier, runs the existing Docker image, cold first call ≤45 s, ≥512 MB RAM, CORS to GitHub Pages, no self-managed VM. | Replaces the open hosting branch with a hand-off. The result needs an ADR. |
+| D17 | Growth mechanism | **A global level toggle: Beginner / Intermediate / Advanced.** | New UI control (a header toggle). It's the one exception to D5. |
+| D18 | What the toggle changes | **Detail depth, not rewritten copy.** Each card is written once, in layers: plain answer → "Why?" → the math with PoB terms. The level sets which layers are open by default: Beginner shows the plain answer, Intermediate adds "Why?", Advanced shows everything plus PoB stat names and the Go-deeper buttons up front. Layers can still be expanded by hand. The default level is Beginner, saved in localStorage. | One copy per card. |
+| D19 | What teaches | **Insights, recommendations, and visuals.** Each result leads with a ranked plain-words insight and a recommendation ("biggest win: X, +40%; Y barely matters"), shown visually (bars, before/after, Δ charts) rather than as a wall of text. Assumed default: Advanced adds a one-line "Where this lives in PoB" bridge as the path to graduating to PoB. | Applies D2. |
+| D20 | Dec 11 | **No date pressure.** Dec 11 is context. Build in batch order (by dependency) and release publicly when it's where the owner wants it (D1). | Removes the launch-scope cut. |
+| D21 | Scenario presets | **PoB-native first:** None / Boss / Pinnacle / Uber via `enemyIsBoss`, plus enemy level. Arbiter and T10/T16 map tiers are **not built now**, because PoB2 has no model for them. The presets brainstorm (D10) may propose them later as our own sourced bundles. Pushback recorded: this drops part of D9's wish list. | Narrows D9(b). |
 
 ## 2. Facts gathered (from the code, 2026-12-05)
 
@@ -55,31 +61,32 @@ Report: [lua-validation-report.md](lua-validation-report.md). Key facts used her
 - Make the comparator treat inf == inf as a match.
 - Regenerate the three fixtures' PlayerStats, or strip them.
 
-## Confidence
+## Confidence (after 10 questions; question cap reached)
 
-| Branch | Weight | Score |
-|---|---|---|
-| B1 Lua findings → decisions | 20 | 90% |
-| B2 Go-deeper UX contract | 15 | 80% |
-| B3 Hosting | 15 | 0% |
-| B4 Progression and learning layer | 25 | 0% |
-| B5 Dec 11 scope | 15 | 0% |
-| B6 Presets hand-off | 10 | 0% |
-| **Total** | | **30%** |
+| Branch | Weight | Score | What's still open |
+|---|---|---|---|
+| B1 Lua findings → decisions | 20 | 90% | Default test-debt handling (§3) not confirmed |
+| B2 Go-deeper UX contract | 15 | 80% | Scenario selector placement (default below) |
+| B3 Hosting | 15 | 80% | Host choice delegated to the research chat (D16) |
+| B4 Progression and learning layer | 25 | 85% | PoB bridge assumed; toggle placement |
+| B5 Scope | 15 | 90% | Batch order to be confirmed in the outline |
+| B6 Presets hand-off | 10 | 90% | Hand-off prompt (§7) |
+| **Total** | | **86%** | |
 
-## 4. Open branches (resume after validation)
+**Defaults that close the gaps (confirming them brings the total to ≥95%):**
+1. Test debt is handled as listed in §3.
+2. The scenario selector is a small dropdown (None / Boss / Pinnacle / Uber + enemy level) inside each card's Go-deeper area. It shows at Intermediate and above. The default comes from the build's saved config.
+3. The level toggle sits in the existing header bar. That's the only layout addition (D17).
+4. The PoB bridge line appears at Advanced only (D19).
+5. ADR-0001 records the single pin (`5b1fd93`) and parity as the oracle. ADR-0002 records hosting once the research chat decides.
+6. Batch order: pin + tests → scenario path merge → go-deeper EHP/DPS → level toggle + layered cards → insights/visuals → ranking check + autoconfig go-deeper → hosting move → presets.
 
-Order roughly by dependency.
+## 4. Open branches
 
-1. ~~Lua findings → decisions~~ (D12–D14).
-2. ~~"Go deeper" UX contract~~ (D15). Open detail: where the scenario selector sits (goes with B6).
-3. **Hosting.** With 45 s acceptable (D8): Render free (current), Hugging Face Spaces, Oracle Always Free, or no server. Timings are in report §7.
-4. **Progression and learning layer.** How the tool "grows with the player" (D2): beginner vs deeper views, explanations, learn-more, when to point at PoB. Biggest unexplored branch.
-5. **Dec 11 scope.** What must exist for launch-wave players versus later.
-6. **Scenario presets brainstorm (separate chat, D10).** Boss and map tier presets, what each changes in config, and how it's explained to beginners.
-7. **Then:** full outline and overview for a batched build-plan chat.
-
-Terms still provisional (go into `CONTEXT.md` once confirmed): *Quick result* (WASM), *In-depth result* (Lua), *Go deeper*, *Scenario* (a boss or map preset applied to a recalculation).
+All branches are decided or handed off. What remains:
+- the owner confirms the defaults above;
+- then `docs/plans/outline.md`;
+- then two separate chats: hosting research (§6) and presets brainstorm (§7).
 
 ---
 
@@ -109,4 +116,47 @@ DO, IN ORDER
 
 DELIVERABLE
 Write docs/plans/lua-validation-report.md with: capability inventory table; test results; parity/mismatch table with causes; pin-migration result; verdict table (with my confirmed answers); scenario-readiness gaps; timings; and a short "decisions needed in planning" list. Commit it on your branch and push. Separate facts, interpretation and recommendations.
+```
+
+---
+
+## 6. Prompt for the hosting research chat (copy and paste)
+
+```text
+Repo: Demonad112/POB2-workbench. Read docs/plans/2026-12-05-grill-state.md, docs/plans/outline.md and docs/plans/lua-validation-report.md (§7 timings) first.
+
+GOAL
+Pick where the native LuaJIT worker (worker/Dockerfile) runs. Do research and measurements only; don't change app code. The result is an ADR.
+
+HARD CRITERIA
+- Free tier, no card charges.
+- Runs the existing Docker image.
+- Cold first /api/calc ≤45 s (Render free measured 49.5 s at about 0.1 CPU).
+- ≥512 MB RAM (peak RSS 262 MiB).
+- CORS to https://demonad112.github.io.
+- No self-managed VM patching.
+
+DO
+1. Shortlist current free options: Render free (with and without keep-warm), Hugging Face Spaces (Docker), Fly.io, Koyeb, Google Cloud Run free tier, Oracle Always Free (as a reference only). Use primary docs, dated, and note limits: CPU, RAM, sleep policy, monthly hours, request timeout, egress, ToS on keep-alive pings.
+2. Where an account exists, deploy the image and measure cold wake, first calc, warm calc, workbench review and autoconfig plan, after the single-pin move (D12).
+3. Interview me with AskUserQuestion, one question at a time, recommended option first.
+4. Write docs/adr/0002-worker-hosting.md and update the grill state. Commit on the working branch. Separate facts, interpretation and recommendation.
+```
+
+## 7. Prompt for the scenario presets brainstorm chat (copy and paste)
+
+```text
+Repo: Demonad112/POB2-workbench. Read docs/plans/2026-12-05-grill-state.md (D9, D10, D14, D21), docs/plans/outline.md and docs/plans/lua-validation-report.md (§6) first.
+
+GOAL
+Brainstorm and specify the scenario presets used by "Go deeper", with me, one popup question at a time (AskUserQuestion, recommended option first). Don't write engine code.
+
+CONSTRAINTS
+- Overrides go through autoconfig_engine.lua (D14).
+- Start PoB-native: enemyIsBoss None / Boss / Pinnacle / Uber, enemyLevel (ConfigOptions.lua around 1978–1982) (D21).
+- Arbiter and T10/T16 map tiers aren't in PoB2. Propose them only as optional custom bundles with a cited source per number, versioned in the repo. I decide whether they ship.
+- Each preset needs a plain-words beginner explanation (D18/D19).
+
+DELIVERABLE
+docs/plans/scenario-presets.md: the preset list, the config keys and values each one sets, the beginner copy, what each changes in EHP/DPS, the test fixtures needed (including a fire build to prove the resist overrides work), and open questions. Commit on the working branch.
 ```
