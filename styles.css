@@ -2860,8 +2860,31 @@ code {
 .gd-scenario[hidden] { display: none; }
 .level-switch { margin-left: auto; }
 .card-layers { display: grid; gap: 0.4rem; margin: 0.5rem 0 0.75rem; }
-.layer-insight { margin: 0; font-size: 0.9rem; color: var(--ink-vellum); }
+.layer-insight { margin: 0; font-size: 0.9rem; color: var(--ink-vellum); display: grid; gap: 0.35rem; }
+.layer-insight p { margin: 0; }
 .layer { border: 1px solid var(--border-hairline); border-radius: 4px; padding: 0.3rem 0.6rem; font-size: 0.82rem; color: var(--ink-muted); }
 .layer summary { cursor: pointer; font-weight: 600; }
 .layer p { margin: 0.4rem 0 0.2rem; }
 .gloss-chip { border-bottom: 1px dotted currentColor; cursor: help; text-decoration: none; padding: 0 0.2rem; border-radius: 3px; background: var(--surface-raised); }
+
+/* Batch 5: insights, before/after and ranked Δ visuals, PoB bridge line */
+.insight-lead { font-weight: 600; }
+.insight-rank { display: inline-block; min-width: 1.6rem; text-align: center; margin-right: 0.3rem; border-radius: 3px; background: var(--accent-gold); color: var(--bg-obsidian); font-size: 0.78rem; }
+.insight-rec { color: var(--ink-muted); font-size: 0.85rem; }
+.insight-visual { margin: 0.2rem 0 0; display: grid; gap: 0.25rem; font-size: 0.78rem; color: var(--ink-muted); }
+.insight-visual figcaption { color: var(--ink-subtle); }
+.insight-bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.2rem; }
+.insight-bars li, .ba-row { display: grid; grid-template-columns: 5.5rem 1fr minmax(4rem, auto); gap: 0.5rem; align-items: center; }
+.insight-bars li.is-top .ib-label { color: var(--ink-vellum); font-weight: 600; }
+.ib-label, .ba-k { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-val { text-align: right; font-family: var(--font-mono); color: var(--ink-vellum); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 14rem; }
+.ib-track { height: 0.5rem; border-radius: 3px; background: var(--surface-raised); overflow: hidden; }
+.ib-fill { display: block; height: 100%; background: var(--accent-gold); }
+.ib-fill.is-good, .ib-fill.is-after { background: var(--signal-safe); }
+.ib-fill.is-bad { background: var(--signal-ember); }
+.ib-fill.is-warn { background: var(--signal-warn); }
+.ib-fill.is-before { background: var(--ink-subtle); }
+.ba-delta { margin-left: 0.3rem; padding: 0 0.3rem; border-radius: 3px; font-family: var(--font-mono); }
+.ba-delta.is-good { color: var(--signal-safe); border: 1px solid var(--signal-safe); }
+.ba-delta.is-bad { color: var(--signal-ember); border: 1px solid var(--signal-ember); }
+.pob-bridge { color: var(--ink-vellum); border-left: 2px solid var(--accent-gold); padding-left: 0.4rem; }

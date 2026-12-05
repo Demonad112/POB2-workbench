@@ -390,3 +390,45 @@ test('Level toggle changes which layers are open, gates scenario controls, and s
     await ctx.close();
   }
 });
+
+test('Every layered card leads with a computed insight and a visual at Beginner (Batch 5)', { timeout: CALC_TIMEOUT_MS }, async () => {
+  const ctx = await browser.newContext();
+  const app = await ctx.newPage();
+  app.setDefaultTimeout(CALC_TIMEOUT_MS);
+  try {
+    await app.goto(`${baseUrl}/index.html`);
+    await app.evaluate(() => {
+      document.getElementById('codeInput').value = window.PoB2SampleBuild.xml;
+      document.getElementById('btnDecode').click();
+    });
+    await app.locator('[data-insight-ready]').first().waitFor({ state: 'attached' });
+    const cards = await app.evaluate(() => [...document.querySelectorAll('[data-card-layers]')].map((layers) => {
+      const panel = layers.closest('.forge-panel');
+      const insight = layers.firstElementChild;
+      const lead = insight.querySelector('[data-insight-lead]');
+      return {
+        card: panel.querySelector('.panel-head h2').textContent.trim(),
+        level: document.documentElement.dataset.level,
+        layersFollowHead: layers.previousElementSibling === panel.querySelector('.panel-head'),
+        insightFirst: insight.matches('[data-layer-insight]') && insight.dataset.insightReady === 'true',
+        visible: insight.getBoundingClientRect().height > 0,
+        lead: lead ? lead.textContent.trim() : '',
+        rec: (insight.querySelector('[data-insight-rec]') || {}).textContent || '',
+        visual: Boolean(insight.querySelector('.insight-visual')),
+        why: layers.querySelector('details[data-layer="why"]').open,
+        math: layers.querySelector('details[data-layer="math"]').open,
+      };
+    }));
+    assert.equal(cards.length, 4, `expected the 4 layered cards: ${JSON.stringify(cards)}`);
+    for (const c of cards) {
+      assert.equal(c.level, 'beginner');
+      assert.ok(c.layersFollowHead && c.insightFirst && c.visible, `${c.card}: insight does not lead: ${JSON.stringify(c)}`);
+      assert.match(c.lead, /^#1 .*\d/, `${c.card}: lead is not a ranked, computed insight: ${c.lead}`);
+      assert.match(c.rec, /^Do this: \S/, `${c.card}: no recommendation`);
+      assert.ok(c.visual, `${c.card}: no visual`);
+      assert.deepEqual([c.why, c.math], [false, false], `${c.card}: deeper layers open at Beginner`);
+    }
+  } finally {
+    await ctx.close();
+  }
+});
