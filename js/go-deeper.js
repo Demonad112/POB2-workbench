@@ -67,7 +67,15 @@
     return `${r > 0 ? '+' : r < 0 ? '−' : '±'}${Math.abs(r).toFixed(Math.abs(r) < 10 ? 1 : 0)}%`;
   }
 
+  const isAdvanced = () => document.documentElement.dataset.level === 'advanced';
+
+  // Scenario controls are an Advanced-level feature (D17): below it they're hidden and never sent.
+  function applyLevel() {
+    document.querySelectorAll('[data-go-deeper] .gd-scenario').forEach((el) => { el.hidden = !isAdvanced(); });
+  }
+
   function scenarioOf(root) {
+    if (!isAdvanced()) return {};
     const boss = root.querySelector('[data-gd-boss]').value;
     const levelRaw = root.querySelector('[data-gd-level]').value.trim();
     const overrides = {};
@@ -144,6 +152,7 @@
       anchor.insertAdjacentHTML('afterend', areaHtml(key));
       root = panel.querySelector(`[data-go-deeper="${key}"]`);
       root.querySelector('[data-gd-run]').addEventListener('click', () => run(key));
+      applyLevel();
     }
     return root;
   }
@@ -298,5 +307,6 @@
     Object.keys(CARDS).forEach(reset);
   }
 
+  document.addEventListener('pob2:level', applyLevel);
   global.PoB2GoDeeper = { onBuildLoaded, run, _deltaLine: deltaLine, _mainSkillDps: mainSkillDps };
 })(typeof window !== 'undefined' ? window : globalThis);
