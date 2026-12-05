@@ -190,6 +190,7 @@ class LuaJitDaemon:
         self.cache_misses = 0
         self.cache = OrderedDict()
         self.calls_since_boot = 0
+        self.waiting = 0  # request() calls queued on self.lock; warm_daemon yields to them
         # Per-thread stats of the last request() call, read by the HTTP handler's timing log.
         self._tls = threading.local()
 
@@ -203,6 +204,12 @@ class LuaJitDaemon:
         stats = getattr(self._tls, "stats", None)
         if stats is not None:
             stats.update(kv)
+
+    def boot(self):
+        """Start the daemon if it is not running (no job). Used by warm_daemon."""
+        with self.lock:
+            if not self.is_alive():
+                self._start_locked()
 
     def is_alive(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
@@ -330,7 +337,14 @@ class LuaJitDaemon:
                 self.cache_misses += 1
 
         lock_t0 = time.monotonic()
-        with self.lock:
+        with self.cache_lock:
+            self.waiting += 1
+        try:
+            self.lock.acquire()
+        finally:
+            with self.cache_lock:
+                self.waiting -= 1
+        try:
             self._stat(lock_wait_ms=int((time.monotonic() - lock_t0) * 1000))
             if cacheable:
                 with self.cache_lock:
@@ -379,6 +393,8 @@ class LuaJitDaemon:
                             continue
                         raise RuntimeError(f"LuaJIT daemon failed after restart: {exc}") from exc
                 raise RuntimeError(f"LuaJIT daemon failed: {last_err}")
+        finally:
+            self.lock.release()
 
     def shutdown(self):
         with self.lock:
@@ -423,18 +439,26 @@ WORKBENCH_DAEMON = (
 
 
 def warm_daemon(daemon=None, xml_path: str = WARMUP_XML_PATH) -> bool:
-    """Boot the LuaJIT daemon and run one throwaway AutoConfig apply on the bundled sample build.
+    """Boot the LuaJIT daemon, then, unless a user request is already queued, run one throwaway
+    AutoConfig apply on the bundled sample build.
 
-    A cold daemon costs about 2x warm on the first job (PoB module loads, LuaJIT trace compilation).
-    Paying it here, before any user request, keeps that cost out of the user's CALC_TIMEOUT window,
-    which only starts once their job is sent. The job uses the same op and options the UI sends, so
-    it also warms the autoconfig engine and group extraction. Never raises: failure is logged and the
-    first user request boots the daemon as before."""
+    Measured at 0.15 CPU on the sample build: daemon boot ~25s, first job ~17s, later jobs 8-12s.
+    On Render free the page's /health ping usually wakes the instance well before the user's first
+    apply, so both costs are paid here instead (first apply 43s -> ~10s). A request that arrives
+    during boot would have paid the boot anyway; the throwaway job is skipped so it is not delayed
+    further. The job uses the op and options the UI sends, so it also warms the autoconfig engine
+    and group extraction. Never raises: failure is logged and the first user request boots the
+    daemon as before."""
     daemon = daemon or DAEMON
     t0 = time.monotonic()
     try:
         with open(xml_path, "r", encoding="utf-8") as f:
             xml_text = validate_pob2_xml(f.read())
+        daemon.boot()
+        boot_ms = int((time.monotonic() - t0) * 1000)
+        if any(d is not None and d.waiting for d in (daemon, DAEMON, WORKBENCH_DAEMON)):
+            print(f"[warmup] booted ms={boot_ms}; job skipped, a request is queued", flush=True)
+            return True
         daemon.request("autoconfig_apply", xml_text, extra={
             "profile": "sustained_boss",
             "locks": {},
@@ -444,8 +468,7 @@ def warm_daemon(daemon=None, xml_path: str = WARMUP_XML_PATH) -> bool:
     except Exception as exc:  # noqa: BLE001 - a failed warmup must never take the worker down
         print(f"[warmup] failed after {int((time.monotonic() - t0) * 1000)}ms: {type(exc).__name__}: {exc}", flush=True)
         return False
-    stats = daemon.last_request_stats()
-    print(f"[warmup] ok ms={int((time.monotonic() - t0) * 1000)} boot_ms={stats.get('boot_ms', 0)}", flush=True)
+    print(f"[warmup] ok ms={int((time.monotonic() - t0) * 1000)} boot_ms={boot_ms}", flush=True)
     return True
 
 

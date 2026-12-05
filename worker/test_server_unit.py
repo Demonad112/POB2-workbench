@@ -239,6 +239,7 @@ class TestWarmup(unittest.TestCase):
     def test_warmup_sends_the_same_apply_the_ui_sends(self):
         d = server.LuaJitDaemon("/tmp/d", "/tmp/driver.lua")
         sent = []
+        d.boot = lambda: None
         d._send_locked = lambda req_obj: sent.append(req_obj) or {"groups": []}
         self.assertTrue(server.warm_daemon(d))
         self.assertEqual(len(sent), 1)
@@ -246,10 +247,33 @@ class TestWarmup(unittest.TestCase):
         self.assertEqual(sent[0]["profile"], "sustained_boss")
         self.assertIs(sent[0]["apply_all_profiles"], False)
 
+    def test_warmup_skips_job_when_a_request_is_queued(self):
+        d = server.LuaJitDaemon("/tmp/d", "/tmp/driver.lua")
+        sent = []
+        d.boot = lambda: setattr(d, "waiting", 1)  # a user request queues while the daemon boots
+        d._send_locked = lambda req_obj: sent.append(req_obj) or {"groups": []}
+        self.assertTrue(server.warm_daemon(d))
+        self.assertEqual(sent, [])
+
+    def test_waiting_counts_requests_queued_on_the_lock(self):
+        d = server.LuaJitDaemon("/tmp/d", "/tmp/driver.lua")
+        d._send_locked = lambda req_obj: {"groups": []}
+        d.lock.acquire()
+        t = threading.Thread(target=d.request, args=("calc", SAMPLE_XML), kwargs={"cacheable": False})
+        t.start()
+        deadline = time.monotonic() + 2
+        while d.waiting == 0 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(d.waiting, 1)
+        d.lock.release()
+        t.join(timeout=2)
+        self.assertEqual(d.waiting, 0)
+
     def test_warmup_failure_is_swallowed(self):
         d = server.LuaJitDaemon("/tmp/d", "/tmp/driver.lua")
         def boom(_req):
             raise RuntimeError("daemon would not boot")
+        d.boot = lambda: None
         d._send_locked = boom
         self.assertFalse(server.warm_daemon(d))
         self.assertFalse(server.warm_daemon(d, xml_path="/nonexistent/warmup.xml"))
