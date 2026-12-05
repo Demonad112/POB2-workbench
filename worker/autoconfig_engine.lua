@@ -1866,30 +1866,41 @@ function M.apply(opts)
     }
     if prof.id == targetProfile then
       selectedSetId = cs.id
-    end
-    if opts.apply_all_profiles or prof.id == targetProfile then
+    elseif opts.apply_all_profiles then
       ct:SetActiveConfigSet(cs.id, false, true)
       recalcFrame()
       profileOutputs[prof.id] = {
         config_set_id = cs.id,
         title = cs.title,
         summary = snapshotSummary(build.calcsTab.mainOutput),
-        groups = (prof.id == targetProfile) and extractActiveGroups() or nil,
       }
     end
   end
 
-  -- Leave selected profile active and return full active groups + defences
+  -- Leave selected profile active. Its recalc and group extraction run once, here, and feed both its
+  -- profile_outputs entry and the top-level result (they used to run twice: group extraction is the
+  -- costliest step on a heavy build).
   ct:SetActiveConfigSet(selectedSetId, false, true)
   recalcFrame()
+  local summary = snapshotSummary(build.calcsTab.mainOutput)
+  local groups = extractActiveGroups()
+  if selectedSetId ~= importedId then
+    local cs = ct.configSets[selectedSetId]
+    profileOutputs[targetProfile] = {
+      config_set_id = selectedSetId,
+      title = cs and cs.title,
+      summary = summary,
+      groups = groups,
+    }
+  end
 
   return {
     active_profile = targetProfile,
     active_config_set_id = selectedSetId,
     imported_preserved = (ct.configSets[1] ~= nil),
     config_sets = createdSets,
-    summary = snapshotSummary(build.calcsTab.mainOutput),
-    groups = extractActiveGroups(),
+    summary = summary,
+    groups = groups,
     defences_live = extractDefences(build.calcsTab.mainOutput),
     profile_outputs = profileOutputs,
     full_dps_audit = planRes.full_dps_audit,
