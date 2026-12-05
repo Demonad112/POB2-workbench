@@ -363,6 +363,33 @@
     );
   }
 
+  // Go deeper (outline §4/§5): Quick is always the in-browser WASM engine; In-depth is the native Lua worker under
+  // a Scenario. The client gives a cold Render start about 90 s, as outline §5 recommends, then reports a timeout.
+  const GO_DEEPER_TIMEOUT_MS = 90 * 1000;
+
+  function runWasmCalc(xmlText, options = {}) {
+    return runWasmWorkerTask({ type: 'calc', xml: xmlText, includeGroups: true, includeFlasksOff: false, whatIfMods: [] }, options);
+  }
+
+  async function runDeepCalc(xmlText, overrides, options = {}) {
+    const ep = getAutoConfigEndpoint();
+    const cfg = getConfig();
+    const res = await fetchWithTimeout(`${ep}/api/calc`, {
+      method: 'POST',
+      headers: buildHeaders(tokenFor(ep, cfg)),
+      body: JSON.stringify({ xml: xmlText, include_groups: true, overrides: overrides || {} }),
+      signal: options.signal,
+    }, options.timeoutMs || GO_DEEPER_TIMEOUT_MS);
+    let json;
+    try {
+      json = JSON.parse(await res.text());
+    } catch (_) {
+      throw new Error(`Worker returned non-JSON response (HTTP ${res.status}).`);
+    }
+    if (!res.ok) throw new Error(json.error || `Worker calculation failed (HTTP ${res.status}).`);
+    return json;
+  }
+
   function runWasmParity(xml, signal) {
     return runWasmWorkerTask({ type: 'parity', xml }, { signal });
   }
@@ -511,6 +538,9 @@
     computeLiveVsXmlDeltas,
     runLiveCalculation,
     runWasmParity,
+    runWasmCalc,
+    runDeepCalc,
+    GO_DEEPER_TIMEOUT_MS,
     runWorkbench,
     runStatWeights,
     runPassiveTopNodes,

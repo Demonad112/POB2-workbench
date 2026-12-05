@@ -765,7 +765,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 if overrides:
                     options["overrides"] = overrides
                 result = run_pob2_luajit(xml_text, what_if_mods, options)
-                self._send_json(200, result)
+                # Go deeper's "Lua · <rev>" label (outline §4).
+                self._send_json(200, {**result, "pob2_commit": POB2_COMMIT})
                 return
 
             locks = payload.get("locks") if isinstance(payload.get("locks"), dict) else {}

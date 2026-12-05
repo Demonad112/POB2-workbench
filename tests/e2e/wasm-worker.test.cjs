@@ -5,6 +5,7 @@
 //   - What-If / flasks-off evaluation restores the loaded build (the VM keeps it across messages)
 //   - An aborted parity request rejects with AbortError and its late reply never resolves a later request
 //   - Support ranker maps decoder (XML-order) group numbers onto PoB's live socketGroupList
+//   - Go deeper (Batch 3): clicking the EHP and DPS buttons shows Quick (WASM) -> In-depth (Lua) on the real page
 
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -19,6 +20,7 @@ const CALC_TIMEOUT_MS = 180_000;
 let server;
 let browser;
 let page;
+let baseUrl;
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -62,7 +64,8 @@ before(async () => {
     cwd: REPO_ROOT,
     stdio: 'ignore',
   });
-  const harness = `http://127.0.0.1:${port}/tests/e2e/harness.html`;
+  baseUrl = `http://127.0.0.1:${port}`;
+  const harness = `${baseUrl}/tests/e2e/harness.html`;
   await waitForServer(harness);
   browser = await chromium.launch();
   page = await browser.newPage();
@@ -292,4 +295,62 @@ test('every WASM group xml_index names the decoder group with the same skill', {
   }
   assert.ok(res.shifted.groups.every((g) => g.xml_index !== 1), 'the dropped ghost group must not be referenced');
   assert.ok(res.shifted.groups.some((g) => g.xml_index !== g.group), 'shifted build should map live != XML');
+});
+
+test('Go deeper click shows the In-depth value, and it matches Lua parity on a fixture', { timeout: CALC_TIMEOUT_MS * 2 }, async () => {
+  // The Lua worker is replaced by its recorded /api/calc answer for the sample build (tests/fixtures/go-deeper,
+  // native LuaJIT on 5b1fd93). WASM runs for real, so "Confirmed within 0.1%" is the two engines agreeing.
+  const fs = require('node:fs');
+  const native = fs.readFileSync(path.join(REPO_ROOT, 'tests', 'fixtures', 'go-deeper', 'sample-calc.json'), 'utf8');
+  const bodies = [];
+  const app = await browser.newPage();
+  app.setDefaultTimeout(CALC_TIMEOUT_MS);
+  app.on('pageerror', (err) => console.error('pageerror (app):', err));
+  await app.route('https://pob2-workbench-worker.onrender.com/**', async (route) => {
+    const req = route.request();
+    const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, Authorization' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    if (req.url().endsWith('/api/calc')) {
+      bodies.push(JSON.parse(req.postData()));
+      return route.fulfill({ status: 200, headers, contentType: 'application/json', body: native });
+    }
+    return route.fulfill({ status: 200, headers, contentType: 'application/json', body: '{"status":"ok"}' });
+  });
+  try {
+    await app.goto(`${baseUrl}/index.html`);
+    await app.evaluate(() => {
+      document.getElementById('codeInput').value = window.PoB2SampleBuild.xml;
+      document.getElementById('btnDecode').click();
+    });
+    for (const card of ['ehp', 'dps']) {
+      const area = app.locator(`[data-go-deeper="${card}"]`);
+      await area.locator('[data-gd-run]').click();
+      await area.locator('[data-gd-line]').filter({ hasText: /\S/ }).waitFor();
+      const shown = await area.evaluate((el) => ({
+        quick: el.querySelector('[data-gd-quick]').textContent,
+        deep: el.querySelector('[data-gd-deep]').textContent,
+        quickLabel: el.querySelector('[data-gd-quick-label]').textContent,
+        deepLabel: el.querySelector('[data-gd-deep-label]').textContent,
+        line: el.querySelector('[data-gd-line]').textContent,
+        status: el.querySelector('[data-gd-status]').textContent.trim(),
+      }));
+      assert.match(shown.deep, /\d/, `${card}: no In-depth value: ${JSON.stringify(shown)}`);
+      assert.equal(shown.deep, shown.quick, `${card}: ${JSON.stringify(shown)}`);
+      assert.equal(shown.line, 'Confirmed within 0.1%.', `${card}: ${JSON.stringify(shown)}`);
+      assert.equal(shown.quickLabel, 'WASM · 5b1fd93');
+      assert.equal(shown.deepLabel, 'Lua · 5b1fd93');
+      assert.equal(shown.status, '', `${card}: progress or error left on the card`);
+    }
+    assert.deepEqual(bodies.map((b) => b.overrides), [{}, {}], 'saved-config runs send no overrides');
+
+    // The Scenario dropdown and enemy level reach the request as PoB-native overrides.
+    const ehp = app.locator('[data-go-deeper="ehp"]');
+    await ehp.locator('[data-gd-boss]').selectOption('Pinnacle');
+    await ehp.locator('[data-gd-level]').fill('83');
+    await ehp.locator('[data-gd-run]').click();
+    await ehp.locator('[data-gd-line]').filter({ hasText: /Pinnacle/ }).waitFor();
+    assert.deepEqual(bodies.at(-1).overrides, { enemyIsBoss: 'Pinnacle', enemyLevel: 83 });
+  } finally {
+    await app.close();
+  }
 });
