@@ -115,8 +115,8 @@
     const act6Metrics = {
       label: 'Act 6 Campaign',
       level: 64,
-      ascendancy: 'Invoker',
-      mainSkill: 'Storm Wave',
+      ascendancy: 'Stormweaver',
+      mainSkill: 'Spark',
       dps: 48200,
       ehp: 14600,
       pool: 2450,
@@ -130,8 +130,8 @@
     const earlyMapsMetrics = {
       label: 'Early Maps (T5)',
       level: 82,
-      ascendancy: 'Invoker',
-      mainSkill: 'Storm Wave',
+      ascendancy: 'Stormweaver',
+      mainSkill: 'Spark',
       dps: 174500,
       ehp: 36800,
       pool: 4380,
@@ -147,8 +147,8 @@
       : {
           label: 'T15 Farm (Baseline)',
           level: 94,
-          ascendancy: 'Invoker',
-          mainSkill: 'Storm Wave',
+          ascendancy: 'Stormweaver',
+          mainSkill: 'Spark',
           dps: 412680,
           ehp: 64820,
           pool: 6460,
@@ -164,8 +164,8 @@
       : {
           label: 'Pinnacle Bossing',
           level: 96,
-          ascendancy: 'Invoker',
-          mainSkill: 'Storm Wave',
+          ascendancy: 'Stormweaver',
+          mainSkill: 'Spark',
           dps: 548920,
           ehp: 92450,
           pool: 7860,
