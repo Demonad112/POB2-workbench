@@ -458,13 +458,15 @@ function __pob2_run_calc(reloadXml, includeGroups, includeFlasksOff)
           local gOut = calcFunc({ mainSocketGroup = idx }) or {}
           local showAvg = (active.activeEffect and active.activeEffect.grantedEffect and active.activeEffect.grantedEffect.statSet and active.activeEffect.grantedEffect.statSet.showAverage) or false
           local skillName = (active.activeEffect and active.activeEffect.grantedEffect and active.activeEffect.grantedEffect.name) or sg.label or ("Group " .. idx)
+          local gemName = active.activeEffect and active.activeEffect.srcInstance and active.activeEffect.srcInstance.nameSpec
           table.insert(groupsJson, string.format(
-            '{"group":%d,"xml_index":%s,"active":%d,"sub_count":%d,"skill":"%s","total_dps":%.2f,"combined_dps":%.2f,"average_damage":%.2f,"speed":%.3f,"show_average":%s}',
+            '{"group":%d,"xml_index":%s,"active":%d,"sub_count":%d,"skill":"%s","gem":%s,"total_dps":%.2f,"combined_dps":%.2f,"average_damage":%.2f,"speed":%.3f,"show_average":%s}',
             idx,
             tostring(__pob2_xml_group_index(sg) or 'null'),
             aIdx,
             subCount,
             __pob2_json_escape(skillName),
+            gemName and ('"' .. __pob2_json_escape(gemName) .. '"') or 'null',
             __pob2_num(gOut.TotalDPS),
             __pob2_num(gOut.CombinedDPS or gOut.TotalDPS),
             __pob2_num(gOut.AverageDamage),

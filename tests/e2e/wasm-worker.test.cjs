@@ -149,22 +149,22 @@ test('aborted parity rejects and its late reply does not resolve the next reques
   assert.ok(res.nextKeys.includes('groups') && !res.nextKeys.includes('context'),
     `next request resolved with the wrong reply: ${res.nextKeys}`);
   assert.ok(res.next.groups.length > 0);
-  assert.ok(res.parityAgain.stats && res.parityAgain.stats.FullDPS > 0, 'parity still works after an abort');
+  assert.ok(res.parityAgain.stats && (res.parityAgain.stats.CombinedDPS || res.parityAgain.stats.TotalDPS) > 0, 'parity still works after an abort');
 });
 
 test('support ranker maps XML group numbers onto live socket groups', { timeout: CALC_TIMEOUT_MS * 2 }, async () => {
   // A sourced group with no matching item is dropped by CalcSetup after load, shifting every later
-  // group down one slot in socketGroupList. XML group 1 is the ghost; 2 is Storm Wave; 3 is Falling Thunder.
+  // group down one slot in socketGroupList. XML group 1 is the ghost; 2 is Elemental Storm; 12 is Spark (the real B5's group 11, the main group).
   const ghost = '<Skill enabled="true" includeInFullDPS="false" source="Item:9999:Ghost Ring" slot="Ring 1" '
     + 'mainActiveSkill="1"><Gem nameSpec="Storm Wave" level="20" quality="0" enabled="true" '
     + 'skillId="StormWavePlayer" gemId="Metadata/Items/Gems/SkillGemStormWave"/></Skill>\n      ';
   const res = await inPage(async (E, xml, ghostSkill) => {
     const shifted = xml.replace('<Skill ', ghostSkill + '<Skill ');
     const out = {};
-    for (const idx of [1, 2, 3, 0]) {
+    for (const idx of [1, 2, 12, 0]) {
       try {
-        // 0 = the build's main group; the shifted copy points mainSocketGroup at XML group 3.
-        const xmlText = idx === 0 ? shifted.replace('mainSocketGroup="1"', 'mainSocketGroup="3"') : shifted;
+        // 0 = the build's main group; the shifted copy points mainSocketGroup at XML group 12.
+        const xmlText = idx === 0 ? shifted.replace('mainSocketGroup="11"', 'mainSocketGroup="12"') : shifted;
         const sr = await E.runSupportRanker(xmlText, { socketGroup: idx });
         out[idx] = { skill: sr.skill, group: sr.socket_group, ranked: sr.compatible_count };
       } catch (err) {
@@ -175,11 +175,11 @@ test('support ranker maps XML group numbers onto live socket groups', { timeout:
   }, ghost);
 
   assert.match(res[1].error || '', /not active in PoB/, `dropped group should error: ${JSON.stringify(res[1])}`);
-  assert.deepEqual([res[2].skill, res[2].group], ['Storm Wave', 2]);
-  assert.deepEqual([res[3].skill, res[3].group], ['Falling Thunder', 3]);
-  assert.ok(res[3].ranked > 0, 'expected compatible supports to rank');
+  assert.deepEqual([res[2].skill, res[2].group], ['Elemental Storm', 2]);
+  assert.deepEqual([res[12].skill, res[12].group], ['Spark', 12]);
+  assert.ok(res[12].ranked > 0, 'expected compatible supports to rank');
   // The main group is reported by its XML number too, not its live socketGroupList index.
-  assert.deepEqual([res[0].skill, res[0].group], ['Falling Thunder', 3], `main group: ${JSON.stringify(res[0])}`);
+  assert.deepEqual([res[0].skill, res[0].group], ['Spark', 12], `main group: ${JSON.stringify(res[0])}`);
 });
 
 test('a What-If that throws after applying customMods leaves the loaded build intact', { timeout: CALC_TIMEOUT_MS * 2 }, async () => {

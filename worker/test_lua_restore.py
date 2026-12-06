@@ -86,11 +86,15 @@ class LuaStateRestoreTest(unittest.TestCase):
         build = ET.fromstring(self.xml)
         helmet_id = build.find('./Items/ItemSet/Slot[@name="Helmet"]').get("itemId")
         helmet = {"kind": "gear", "slot": "Helmet", "raw": build.find(f'./Items/Item[@id="{helmet_id}"]').text.strip()}
-        upgrade = {"kind": "gear", "slot": "Weapon 1", "target": True}
+        # The real B5 gear is all uniques or already top-rolled, so the upgrade is the equipped Ring 1 with a big
+        # spell-damage line added (B5 has no includeInFullDPS group, so FullDPS stays 0: CombinedDPS is the signal).
+        ring_id = build.find('./Items/ItemSet/Slot[@name="Ring 1"]').get("itemId")
+        ring = build.find(f'./Items/Item[@id="{ring_id}"]').text.strip()
+        upgrade = {"kind": "gear", "slot": "Ring 1", "raw": ring + "\n200% increased Spell Damage"}
 
         # Control: the upgrade really moves the numbers, so a swap left in place would show in the next row.
         control = self.compare([upgrade, helmet])["results"]
-        self.assertGreater(control[0]["profiles"]["boss"]["delta"]["FullDPS"], 0, control[0])
+        self.assertGreater(control[0]["profiles"]["boss"]["delta"]["CombinedDPS"], 0, control[0])
 
         clean = self.compare([helmet])
         faulted = self.compare([upgrade, helmet], fault={"point": "workbench_trial", "at": 1})
@@ -107,6 +111,9 @@ class LuaStateRestoreTest(unittest.TestCase):
         # Replaces the retired analysis-mode catalog fault (autoconfig_trial in autoconfig.lua): the scenario path
         # throws after writing its overrides into the live ConfigSet; the next plain calc must match a clean one.
         overrides = {"enemyIsBoss": "Uber", "enemyLevel": 1}
+        # Prime first: a cold first load of B5 lists its weapon-swap group (Sigil of Power) and later loads of the
+        # same XML do not, so compare warm against warm and keep that engine quirk out of the restore check.
+        self.send(self.server.DAEMON, "calc")
         clean = self.send(self.server.DAEMON, "calc")
         with self.assertRaisesRegex(RuntimeError, "injected fault: calc_overrides"):
             self.send(self.server.DAEMON, "calc", overrides=overrides, fault={"point": "calc_overrides", "at": 1})

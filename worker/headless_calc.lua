@@ -238,6 +238,8 @@ local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff, includeGroup
           active = aIdx,
           sub_count = #sg.displaySkillList,
           skill = tostring(skillName),
+          -- The gem this active skill comes from (a minion or granted effect is named apart from its gem).
+          gem = active.activeEffect and active.activeEffect.srcInstance and active.activeEffect.srcInstance.nameSpec or nil,
           total_dps = math.floor(numOrZero(gOut.TotalDPS) * 100 + 0.5) / 100,
           combined_dps = math.floor(numOrZero(gOut.CombinedDPS or gOut.TotalDPS) * 100 + 0.5) / 100,
           average_damage = math.floor(numOrZero(gOut.AverageDamage) * 100 + 0.5) / 100,
