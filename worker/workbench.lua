@@ -554,7 +554,11 @@ local function gearTarget(slotName)
         itemLib.applyRange(line.line, line.range) ~= itemLib.applyRange(line.line, 1)
       local inferred = not knownRange and matchedRange(ranges, line.line)
       if knownRange or inferred then
-        line.line, line.range = inferred or line.line, 1
+        -- Write the top roll as fixed text, not a ranged line at range 1. At 5b1fd93 PoB's ItemsTab:Save numbers
+        -- <ModRange> ids counting runeModLines while ItemsTab:Load does not (ItemsTab.lua:1260 vs :1371-1395), so on
+        -- an item with runes a saved range lands on the wrong line after reload and the applied target lost DPS
+        -- against its forecast. Catalyst and corrupted-range lines are excluded above, so range 1 is all applyRange uses.
+        line.line, line.range = itemLib.applyRange(inferred or line.line, 1), nil
         improved = true
       end
     end
@@ -624,6 +628,11 @@ function M.run(request, autoConfig)
     local name = apply(request.edit)
     frame()
     return { xml = saveBuild(), name = name }
+  end
+  if request.operation == "export" then
+    -- The build as PoB saves it, with no edit: a fresh load of this XML must calculate the same stats (round trip).
+    frame()
+    return { xml = saveBuild() }
   end
   scope(request.scope)
   if request.operation == "verify" or request.operation == "parity" then

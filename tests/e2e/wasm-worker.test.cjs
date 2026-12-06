@@ -706,7 +706,7 @@ test('passive_top_nodes ranks by value per point and restores the build', { time
   assert.ok(r.top_dps.length <= 5 && r.top_ehp.length <= 5 && r.weakest_leaves.length <= 3, 'list caps are 5 / 5 / 3');
   assert.ok(r.top_dps.length + r.top_ehp.length > 0, 'expected at least one worthwhile node to suggest');
 
-  const nodeKeys = ['id', 'name', 'node_type', 'cost', 'dps_delta_pct', 'dps_per_point', 'ehp_delta_pct', 'ehp_per_point', 'stats'];
+  const nodeKeys = ['id', 'name', 'node_type', 'cost', 'dps_delta_pct', 'dps_per_point', 'ehp_delta_pct', 'ehp_per_point', 'stats', 'path', 'new_dps', 'new_ehp'];
   for (const n of [...r.top_dps, ...r.top_ehp]) {
     assert.deepEqual(Object.keys(n), nodeKeys);
     assert.ok(Number.isInteger(n.cost) && n.cost >= 1 && n.cost <= 5, `cost within maxDist: ${n.cost}`);
@@ -764,3 +764,110 @@ test('suggest_upgrade builds a rare for the chosen or weakest slot and restores 
     assertNumbersFinite(up, name);
   }
 });
+
+// ---- poe2brain adoption item 2: forecast = actual. For every ranked suggestion, apply the #1 result to the build's XML
+// for real and recalculate from a fresh load (the parity op reloads and reads PoB's mainOutput): the measured DPS and EHP
+// must equal the forecast. Runs on every corpus build; no expected number comes from any build.
+const zlib = require('node:zlib');
+
+const CORPUS_DIR = path.join(REPO_ROOT, 'tests', 'fixtures', 'corpus');
+const CORPUS = fs.readdirSync(CORPUS_DIR).filter((f) => f.endsWith('.code.txt')).sort().map((f) => ({
+  name: f.slice(0, -'.code.txt'.length),
+  xml: zlib.inflateSync(Buffer.from(fs.readFileSync(path.join(CORPUS_DIR, f), 'utf8').trim(), 'base64url')).toString('utf8'),
+}));
+// Forecasts and fresh loads are the same PoB calc at the same pin; the slack covers 2-decimal JSON on item rows only.
+const FORECAST_REL = 1e-4;
+const FORECAST_ABS = 0.01;
+
+function assertForecast(actual, forecast, what) {
+  assert.ok(Number.isFinite(actual) && Number.isFinite(forecast), `${what}: non-finite (${actual} vs ${forecast})`);
+  const tol = Math.max(FORECAST_ABS, FORECAST_REL * Math.max(Math.abs(actual), Math.abs(forecast)));
+  assert.ok(Math.abs(actual - forecast) <= tol, `${what}: applied ${actual} vs forecast ${forecast}`);
+}
+
+// In the page: XML edits that make a suggestion real, plus a fresh-load measurement.
+const PAGE_HELPERS = `({
+  parse: (xml) => new DOMParser().parseFromString(xml, 'application/xml'),
+  serialize: (doc) => new XMLSerializer().serializeToString(doc),
+  activeSkills(doc) {
+    const skills = doc.querySelector('Skills');
+    const sets = [...skills.querySelectorAll(':scope > SkillSet')];
+    const active = sets.find((s) => s.getAttribute('id') === skills.getAttribute('activeSkillSet')) || sets[0] || skills;
+    return [...active.querySelectorAll(':scope > Skill')];
+  },
+  addSupport(xml, xmlGroup, gem) {
+    const doc = this.parse(xml);
+    const skill = this.activeSkills(doc)[xmlGroup - 1];
+    const el = doc.createElement('Gem');
+    for (const [k, v] of Object.entries({ skillId: gem.skill_id, level: gem.level, quality: 0, enabled: 'true', count: 1 })) el.setAttribute(k, String(v));
+    skill.appendChild(el);
+    return this.serialize(doc);
+  },
+  allocate(xml, ids) {
+    const doc = this.parse(xml);
+    const tree = doc.querySelector('Tree');
+    const specs = [...tree.querySelectorAll(':scope > Spec')];
+    const spec = specs[(Number(tree.getAttribute('activeSpec')) || 1) - 1] || specs[0];
+    const nodes = new Set((spec.getAttribute('nodes') || '').split(',').filter(Boolean));
+    ids.forEach((id) => nodes.add(String(id)));
+    spec.setAttribute('nodes', [...nodes].join(','));
+    return this.serialize(doc);
+  },
+  equip(xml, slot, raw) {
+    const doc = this.parse(xml);
+    const items = doc.querySelector('Items');
+    const id = 1 + Math.max(0, ...[...items.querySelectorAll(':scope > Item')].map((i) => Number(i.getAttribute('id')) || 0));
+    const item = doc.createElement('Item');
+    item.setAttribute('id', String(id));
+    item.textContent = raw;
+    items.insertBefore(item, items.firstChild);
+    const sets = [...items.querySelectorAll(':scope > ItemSet')];
+    const set = sets.find((s) => s.getAttribute('id') === items.getAttribute('activeItemSet')) || sets[0];
+    let el = [...set.querySelectorAll(':scope > Slot')].find((s) => s.getAttribute('name') === slot);
+    if (!el) { el = doc.createElement('Slot'); el.setAttribute('name', slot); set.appendChild(el); }
+    el.setAttribute('itemId', String(id));
+    return this.serialize(doc);
+  },
+  async measure(E, xml) {
+    const s = (await E.runWasmParity(xml)).stats;
+    return { dps: s.CombinedDPS ?? s.TotalDPS ?? 0, ehp: s.TotalEHP };
+  },
+})`;
+
+for (const build of CORPUS) {
+  test(`forecast = actual on ${build.name}: #1 support, #1 DPS and EHP passive, item test and upgrade, applied for real`, { timeout: OP_TIMEOUT_MS * 3 }, async () => {
+    const out = await page.evaluate(async ({ xml, helpers }) => {
+      // eslint-disable-next-line no-new-func
+      const H = new Function(`return ${helpers}`)();
+      const E = window.PoB2LiveEngine;
+      const rows = [];
+      const sr = await E.runSupportRanker(xml);
+      const top = sr.top_supports[0];
+      if (top) {
+        rows.push({ what: `#1 support ${top.name}`, forecast: top.combined_dps_new,
+          actual: (await H.measure(E, H.addSupport(xml, sr.socket_group, top))).dps });
+      }
+      const pt = await E.runPassiveTopNodes(xml);
+      for (const [list, key] of [[pt.top_dps, 'dps'], [pt.top_ehp, 'ehp']]) {
+        const node = list[0];
+        if (!node) continue;
+        const actual = await H.measure(E, H.allocate(xml, node.path));
+        rows.push({ what: `#1 ${key} passive ${node.name}: DPS`, forecast: node.new_dps, actual: actual.dps });
+        rows.push({ what: `#1 ${key} passive ${node.name}: EHP`, forecast: node.new_ehp, actual: actual.ehp });
+      }
+      for (const slot of ['auto', 'Ring 1']) {
+        const up = await E.runSuggestUpgrade(xml, { slot });
+        const ev = up.evaluation;
+        const actual = await H.measure(E, H.equip(xml, ev.target_slot, up.suggested_item_text));
+        rows.push({ what: `upgrade (${slot}) on ${ev.target_slot}: DPS`, forecast: ev.new_dps, actual: actual.dps });
+        rows.push({ what: `upgrade (${slot}) on ${ev.target_slot}: EHP`, forecast: ev.new_ehp, actual: actual.ehp });
+        const tested = await E.runItemTest(xml, up.suggested_item_text, { slot: ev.target_slot });
+        rows.push({ what: `test_item on ${ev.target_slot}: DPS`, forecast: tested.new_dps, actual: actual.dps });
+        rows.push({ what: `test_item on ${ev.target_slot}: EHP`, forecast: tested.new_ehp, actual: actual.ehp });
+      }
+      return { rows, support: Boolean(top), passives: pt.top_dps.length + pt.top_ehp.length };
+    }, { xml: build.xml, helpers: PAGE_HELPERS });
+    for (const r of out.rows) assertForecast(r.actual, r.forecast, `[${build.name}] ${r.what}`);
+    assert.ok(out.rows.length >= 4, `[${build.name}] expected the item rows at least: ${JSON.stringify(out.rows)}`);
+  });
+}

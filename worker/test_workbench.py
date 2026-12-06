@@ -5,7 +5,9 @@ Every check is soft: a failure is recorded with its actual value and the run con
 checks after it. The run fails at the end with the full list. The PoB2 pin is 5b1fd93 (ADR-0001).
 
 The checks are invariants that hold for any build, run over every `*.code.txt` fixture in the folder given on the command line
-(tests/fixtures/corpus, real-builds or pobr). Expected values come from the fixture's own XML, from one response compared with
+(tests/fixtures/corpus, real-builds or pobr). Forecast = actual (poe2brain adoption item 2): the #1 ranked support and a gear
+upgrade target are applied for real and recalculated, and must equal their forecast; every ranking op leaves the build's
+stats unchanged; and the build as PoB saves it (export) loads back to identical stats. Expected values come from the fixture's own XML, from one response compared with
 another, or from PoB's own numbers (poise_reference.py); none come from a reference build's recorded output.
 
 Lua equals WASM is not checked here (this file only reaches the native worker). The `parity` op below pins the Lua half to
@@ -158,6 +160,37 @@ def check(corpus, endpoint):
         root = ET.fromstring(xml)
         skills = active_skills(root)
         label = lambda text: f"[{name}] {text}"  # noqa: E731
+        nonce = iter(range(1, 10_000))
+
+        def fresh(text):
+            """The same build under a new cache key (trailing newlines), so the worker recalculates instead of replaying."""
+            return text + "\n" * next(nonce)
+
+        # Read-only: every ranking op leaves the worker's build untouched, so a later recalculation of the same XML gives
+        # identical stats (the daemon keeps one Lua state across requests).
+        reference = workbench("parity", fresh(xml))["baseline"]["stats"]
+
+        def untouched(after):
+            now = workbench("parity", fresh(xml))["baseline"]["stats"]
+            changed = sorted(k for k in set(reference) | set(now) if reference.get(k) != now.get(k))
+            soft(not changed, label(f"stats are identical before and after {after}"),
+                 {k: (reference.get(k), now.get(k)) for k in changed[:5]})
+
+        def rank(trials):
+            """Trials ranked the way the Workbench ranks them: boss FullDPS delta, highest first."""
+            ok = [row for row in trials if "profiles" in row]
+            return sorted(ok, key=lambda row: -row["profiles"]["boss"]["delta"].get("FullDPS", 0))
+
+        def forecast_equals_actual(what, change, trial):
+            """Apply the ranked change for real and recalculate: each profile's stats equal the trial's forecast."""
+            applied = workbench("apply", xml, edit=change)["xml"]
+            actual = workbench("review", applied, manual=profiles)["profiles"]
+            for pname, forecast in trial["profiles"].items():
+                for key in ("FullDPS", "TotalEHP"):
+                    if finite(forecast["stats"].get(key)):
+                        soft.close(actual[pname]["stats"].get(key), forecast["stats"][key], rel=1e-4, abs=0.01,
+                                   label=label(f"{what}: applied {pname} {key} equals the forecast"))
+            soft.applied("forecast_equals_actual", name)
 
         review = workbench("review", xml)
         base = review["baseline"]["stats"]
@@ -275,10 +308,10 @@ def check(corpus, endpoint):
             edits = [{"kind": "support", "group": group, "position": position, "id": c["id"]} for c in options[:12]]
             trials = workbench("compare", xml, profiles=profiles, candidates=edits)["results"]
             soft(all("profiles" in row for row in trials), label("every support trial has profiles"), trials[:1])
-            applied_xml = workbench("apply", xml, edit=edits[0])["xml"]
-            again = workbench("review", applied_xml, manual=profiles)
-            soft.close(again["profiles"]["boss"]["stats"]["FullDPS"], trials[0]["profiles"]["boss"]["stats"]["FullDPS"],
-                       rel=1e-8, abs=0.02, label=label("applied support recalculates to its ranked FullDPS"))
+            untouched("support_options + support compare")
+            ranked = rank(trials)
+            if ranked:
+                forecast_equals_actual(f"#1 support ({ranked[0]['name']})", edits[ranked[0]["index"] - 1], ranked[0])
             edit = edits[0]
             soft.applied("support", name)
 
@@ -299,6 +332,17 @@ def check(corpus, endpoint):
                  label("applied item gets a new item id"), None)
             soft.applied("gear", name)
             edit = edit or item
+            untouched("gear compare")
+
+        # Gear upgrade target ("top rolls on the equipped rare"): the first slot that has one, forecast = actual.
+        for slot in review["slots"]:
+            target = {"kind": "gear", "slot": slot, "target": True}
+            row = workbench("compare", xml, profiles=profiles, candidates=[target])["results"][0]
+            if "profiles" in row:
+                forecast_equals_actual(f"{slot} upgrade target", target, row)
+                soft.applied("gear_target", name)
+                break
+        untouched("gear target compares")
 
         # Explicit false/zero config survives an apply, compared against the fixture's own XML, plus two injected keys.
         injected = xml.replace("</ConfigSet>", '<Input name="conditionKilledRecently" boolean="false"/>'
@@ -322,7 +366,21 @@ def check(corpus, endpoint):
             soft(whatif["dps_delta_pct"] > 0, label("100% more damage raises DPS for a hit skill"), whatif)
             soft.applied("what_if_hit", name)
 
+        # Round trip: the build as PoB saves it loads back to identical stats.
+        exported = workbench("export", xml)["xml"]
+        back = workbench("review", exported)["baseline"]
+        drift = sorted(k for k in set(base) | set(back["stats"])
+                       if not (base.get(k) == back["stats"].get(k)
+                               or finite(base.get(k)) and finite(back["stats"].get(k))
+                               and math.isclose(base[k], back["stats"][k], rel_tol=1e-9, abs_tol=1e-9)))
+        soft(not drift, label("export -> fresh load gives identical stats"),
+             {k: (base.get(k), back["stats"].get(k)) for k in drift[:5]})
+        soft((back["main_group"], back["context"]["class_name"], back["context"]["ascendancy_name"])
+             == (main_group, review["baseline"]["context"]["class_name"], review["baseline"]["context"]["ascendancy_name"]),
+             label("export -> fresh load keeps the main group, class and ascendancy"), back["main_group"])
+
         check_stun(name, xml, saved, rows, main_group, review["baseline"].get("main_skill"), "TotalDPS" in base)
+        untouched("scan, what-if and the tier calcs")
 
     def check_stun(name, xml, saved, rows, main_group, main_skill, main_runs):
         """Per fixture and per row: the four buildup keys, enemy_poise, tier invariance, and the main-group block."""
@@ -425,8 +483,8 @@ def check(corpus, endpoint):
         soft.run(f"corpus {name}", lambda name=name: check_build(name))
 
     # A conditional invariant must have had something to check somewhere in the corpus, or it proves nothing.
-    for invariant in ("scope", "on_minus_off", "support", "gear", "explicit_config", "what_if_hit", "stun_tiers",
-                      "poise_table"):
+    for invariant in ("scope", "on_minus_off", "support", "gear", "gear_target", "forecast_equals_actual",
+                      "explicit_config", "what_if_hit", "stun_tiers", "poise_table"):
         soft(bool(soft.exercised.get(invariant)), f"conditional invariant '{invariant}' ran on at least one fixture",
              soft.exercised)
     print("conditional invariants ran on:", {k: v for k, v in sorted(soft.exercised.items())})
