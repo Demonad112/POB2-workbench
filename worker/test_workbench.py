@@ -4,8 +4,8 @@
 Every check is soft: a failure is recorded with its actual value and the run continues, so one drift cannot hide the
 checks after it. The run fails at the end with the full list. The PoB2 pin is 5b1fd93 (ADR-0001).
 
-The checks are invariants that hold for any build, run over every corpus fixture (attack, spell-fireball, dot-contagion,
-minion-zombie, monk-configured). Expected values come from the fixture's own XML, from one response compared with
+The checks are invariants that hold for any build, run over every `*.code.txt` fixture in the folder given on the command line
+(tests/fixtures/corpus, real-builds or pobr). Expected values come from the fixture's own XML, from one response compared with
 another, or from PoB's own numbers (poise_reference.py); none come from a reference build's recorded output.
 
 Lua equals WASM is not checked here (this file only reaches the native worker). The `parity` op below pins the Lua half to
@@ -24,7 +24,6 @@ import zlib
 
 from poise_reference import MONSTER_POISE_THRESHOLD, TIER_POISE_MORE, UBER_DAMAGE_TAKEN_MORE, poise_threshold
 
-CORPUS = ("attack", "spell-fireball", "dot-contagion", "minion-zombie", "monk-configured")
 STUN_KEYS = ("HeavyStun", "Freeze", "Electrocute", "Pin")
 TIERS = ("None", "Boss", "Pinnacle", "Uber")
 # Fixes everything a boss tier changes besides its threshold, so buildup x threshold can be compared across tiers. The
@@ -356,7 +355,10 @@ def check(corpus, endpoint):
                      label(f"{where} {k}: Uber buildup x threshold = Pinnacle x {scale:g}"), (uber, pinn * scale))
         soft.applied("stun_tiers", name)
 
-    for name in CORPUS:
+    names = sorted(path.name[:-len(".code.txt")] for path in corpus.glob("*.code.txt"))
+    if not names:
+        raise AssertionError(f"no *.code.txt fixtures in {corpus}")
+    for name in names:
         soft.run(f"corpus {name}", lambda name=name: check_build(name))
 
     # A conditional invariant must have had something to check somewhere in the corpus, or it proves nothing.
