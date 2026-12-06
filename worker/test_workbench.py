@@ -131,6 +131,30 @@ def gear_candidate(root):
     return None
 
 
+FAKE_NODE = "999999"  # no PoE2 passive tree node has this id (ids fit in 16 bits)
+FAKE_BASE = "Workbench Test Nonexistent Base"
+
+
+def broken_copy(root):
+    """A copy of the build with one fake passive node id and the first equipped item on a base that does not exist.
+
+    Both must come back as import warnings: PoB skips an unknown node id (PassiveSpec ImportFromNodeList) and does not
+    load an item whose base it cannot resolve (ItemsTab.lua: only an item with item.base is kept)."""
+    copy = ET.fromstring(ET.tostring(root))
+    tree = copy.find("Tree")
+    specs = tree.findall("Spec")
+    spec = specs[min(int(tree.get("activeSpec") or 1), len(specs)) - 1]
+    spec.set("nodes", ",".join(filter(None, [spec.get("nodes", ""), FAKE_NODE])))
+    picked = gear_candidate(copy)
+    if picked:
+        slot, item_id, _ = picked
+        item = copy.find("Items").find(f'Item[@id="{item_id}"]')
+        item.text = f"Rarity: NORMAL\n{FAKE_BASE}\n"
+        for child in list(item):
+            item.remove(child)
+    return ET.tostring(copy, encoding="unicode"), picked and picked[0]
+
+
 def check(corpus, endpoint):
     soft = Soft()
     base_url = endpoint.rstrip("/")
@@ -251,6 +275,29 @@ def check(corpus, endpoint):
         review_pairs = {row["group"]: row["xml_index"] for row in review["groups"] if row.get("group") and row.get("xml_index")}
         soft(all(review_pairs.get(group) == xi for group, xi in pairs),
              label("review's groups carry the same xml_index mapping as /api/calc"), (sorted(review_pairs.items()), pairs))
+
+        # Import integrity (worker/import_integrity.lua, one module for every entry point): a real build loads every passive
+        # point it lists, and its main skill is the group its own mainSocketGroup names (checked against xml_index below).
+        for what, result in (("review", review), ("verify", again), ("/api/calc", saved)):
+            warnings = result.get("import_warnings")
+            soft(isinstance(warnings, list) and all({"code", "count", "message"} <= set(w) for w in warnings),
+                 label(f"{what} carries import_warnings[] with code, count and message"), warnings)
+            codes = {w.get("code") for w in warnings or []}
+            soft(not codes & {"nodes_dropped", "main_group_mismatch"},
+                 label(f"{what}: no passive point dropped and no main-skill mismatch on import"), warnings)
+        soft(review.get("import_warnings") == again.get("import_warnings") == saved.get("import_warnings"),
+             label("review, verify and /api/calc report the same import_warnings"),
+             (review.get("import_warnings"), saved.get("import_warnings")))
+        # Negative: the same build with a fake node id and an item on a fake base must say both were lost.
+        broken, lost_slot = broken_copy(root)
+        found = {w["code"]: w for w in calc(broken, include_groups=False).get("import_warnings") or []}
+        soft("nodes_dropped" in found and FAKE_NODE in found["nodes_dropped"].get("detail", "").split(",")
+             and found["nodes_dropped"]["count"] == 1,
+             label("a fake passive node id is reported as nodes_dropped (count 1)"), found.get("nodes_dropped"))
+        if lost_slot:
+            soft("items_unresolved" in found and lost_slot in found["items_unresolved"].get("detail", "").split(","),
+                 label(f"an item on a fake base is reported as items_unresolved ({lost_slot})"), found.get("items_unresolved"))
+            soft.applied("import_negative_item", name)
 
         # main_group comes from the build's own mainSocketGroup (XML numbering), mapped through xml_index.
         xml_main = int(declared.get("mainSocketGroup", "1"))
@@ -483,7 +530,7 @@ def check(corpus, endpoint):
         soft.run(f"corpus {name}", lambda name=name: check_build(name))
 
     # A conditional invariant must have had something to check somewhere in the corpus, or it proves nothing.
-    for invariant in ("scope", "on_minus_off", "support", "gear", "gear_target", "forecast_equals_actual",
+    for invariant in ("scope", "on_minus_off", "support", "gear", "gear_target", "forecast_equals_actual", "import_negative_item",
                       "explicit_config", "what_if_hit", "stun_tiers", "poise_table"):
         soft(bool(soft.exercised.get(invariant)), f"conditional invariant '{invariant}' ran on at least one fixture",
              soft.exercised)

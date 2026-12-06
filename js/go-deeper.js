@@ -250,6 +250,7 @@
     return `
       <div class="go-deeper" data-go-deeper="${key}">
         <div class="gd-banner" data-gd-banner hidden></div>
+        <div class="gd-banner" data-gd-import role="status" hidden></div>
         <div class="gd-controls">
           <button type="button" class="btn btn-secondary btn-sm" data-gd-run>Go deeper (~45 s)</button>
           <label class="gd-scenario">Scenario
@@ -322,6 +323,7 @@
     root.querySelector('[data-gd-result]').hidden = true;
     root.querySelector('[data-gd-status]').innerHTML = '';
     root.querySelector('[data-gd-banner]').hidden = true;
+    root.querySelector('[data-gd-import]').hidden = true;
     root.querySelector('[data-gd-run]').disabled = false;
     root.querySelector('[data-gd-boss]').value = '';
     root.querySelector('[data-gd-preset-copy]').textContent = PRESETS[0].copy;
@@ -478,6 +480,7 @@
       quickCalc = calc;
       const q = card.pick(calc, myBuild);
       showQuick(root, card, q, calc && calc.pob2_commit);
+      showImportWarnings(root, calc);
       return q;
     }, () => null);
     try {
@@ -494,6 +497,7 @@
       root.querySelector('[data-gd-line]').textContent = deltaLine(card, q, deep, overrides);
       root.querySelector('[data-gd-why]').textContent = whyChanged(card, quickCalc, deepCalc, overrides);
       root.querySelector('[data-gd-stun]').textContent = stunLine(card, deepCalc, overrides, myBuild);
+      showImportWarnings(root, deepCalc);
       const p = pct(q, deep);
       const bar = root.querySelector('[data-gd-bar]');
       bar.style.width = `${Math.min(100, Math.abs(p || 0))}%`;
@@ -508,6 +512,22 @@
       if (state[key] && state[key].controller === controller) delete state[key];
       if (myBuild === build) btn.disabled = false;
     }
+  }
+
+  // Import banner: what the build's XML asked for that PoB did not load (worker/import_integrity.lua, the same checks
+  // in both engines). A calc with import_warnings null or missing was not checked, so it leaves the banner as it is.
+  function importWarningText(calc) {
+    const list = calc && Array.isArray(calc.import_warnings) ? calc.import_warnings : null;
+    if (!list) return null;
+    return list.map((w) => String(w && w.message || '')).filter(Boolean).join(' ');
+  }
+
+  function showImportWarnings(root, calc) {
+    const text = importWarningText(calc);
+    if (text === null) return;
+    const banner = root.querySelector('[data-gd-import]');
+    banner.textContent = text ? `Import check: ${text}` : '';
+    banner.hidden = !text;
   }
 
   function showQuick(root, card, q, commit) {
@@ -849,7 +869,7 @@
   }
   global.PoB2GoDeeper = {
     onBuildLoaded, run, offerRankCheck, runRankCheck, runConfigPlan,
-    explainRanking, summarisePlan, waitEstimate, _deltaLine: deltaLine, _mainSkillDps: mainSkillDps, _mainSkillRow: mainSkillRow, whyChanged, stunLine,
+    explainRanking, summarisePlan, waitEstimate, _deltaLine: deltaLine, _mainSkillDps: mainSkillDps, _mainSkillRow: mainSkillRow, whyChanged, stunLine, importWarningText,
   };
-  if (typeof module !== 'undefined' && module.exports) module.exports = { explainRanking, summarisePlan, PRESETS, waitEstimate, enginePhase, whyChanged, CARDS, scenarioWords, settingsWords, deltaLine, stunLine };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { explainRanking, summarisePlan, PRESETS, waitEstimate, enginePhase, whyChanged, CARDS, scenarioWords, settingsWords, deltaLine, stunLine, importWarningText };
 })(typeof window !== 'undefined' ? window : globalThis);

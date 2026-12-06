@@ -871,3 +871,51 @@ for (const build of CORPUS) {
     assert.ok(out.rows.length >= 4, `[${build.name}] expected the item rows at least: ${JSON.stringify(out.rows)}`);
   });
 }
+
+// Import integrity (worker/import_integrity.lua, fetched by the WASM worker): every corpus build and the sample load every
+// passive point they list; a copy with a fake node id and an item on a fake base reports both. No build's numbers involved.
+const FAKE_NODE = '999999';
+const BREAK_HELPERS = `({
+  broken(xml, fakeNode) {
+    const doc = new DOMParser().parseFromString(xml, 'application/xml');
+    const tree = doc.querySelector('Tree');
+    const specs = [...tree.querySelectorAll(':scope > Spec')];
+    const spec = specs[Math.min(Number(tree.getAttribute('activeSpec')) || 1, specs.length) - 1];
+    spec.setAttribute('nodes', [spec.getAttribute('nodes'), fakeNode].filter(Boolean).join(','));
+    const items = doc.querySelector('Items');
+    const sets = [...items.querySelectorAll(':scope > ItemSet')];
+    const set = sets.find((s) => s.getAttribute('id') === items.getAttribute('activeItemSet')) || sets[0];
+    const slot = set && [...set.querySelectorAll(':scope > Slot')].find((s) => {
+      const id = s.getAttribute('itemId');
+      return id && id !== '0' && items.querySelector(':scope > Item[id="' + id + '"]');
+    });
+    if (slot) items.querySelector(':scope > Item[id="' + slot.getAttribute('itemId') + '"]').textContent = 'Rarity: NORMAL\\nWorkbench Test Nonexistent Base\\n';
+    return { xml: new XMLSerializer().serializeToString(doc), slot: slot && slot.getAttribute('name') };
+  },
+})`;
+
+test('import warnings: no dropped passive points on real builds, and a fake node and base are reported', { timeout: OP_TIMEOUT_MS * 2 }, async () => {
+  const builds = [{ name: 'sample', xml: await page.evaluate(() => window.PoB2SampleBuild.xml) }, ...CORPUS];
+  for (const build of builds) {
+    const out = await page.evaluate(async ({ xml, helpers, fakeNode }) => {
+      // eslint-disable-next-line no-new-func
+      const H = new Function(`return ${helpers}`)();
+      const E = window.PoB2LiveEngine;
+      const clean = (await E.runLiveCalculation(xml, { includeGroups: false })).import_warnings;
+      const b = H.broken(xml, fakeNode);
+      const broken = (await E.runLiveCalculation(b.xml, { includeGroups: false })).import_warnings;
+      return { clean, broken, slot: b.slot };
+    }, { xml: build.xml, helpers: BREAK_HELPERS, fakeNode: FAKE_NODE });
+    assert.ok(Array.isArray(out.clean), `[${build.name}] import_warnings is a list: ${JSON.stringify(out.clean)}`);
+    const codes = out.clean.map((w) => w.code);
+    assert.ok(!codes.includes('nodes_dropped') && !codes.includes('main_group_mismatch'),
+      `[${build.name}] no dropped passive point or main-skill mismatch: ${JSON.stringify(out.clean)}`);
+    const found = Object.fromEntries(out.broken.map((w) => [w.code, w]));
+    assert.ok(found.nodes_dropped && found.nodes_dropped.count === 1 && found.nodes_dropped.detail.split(',').includes(FAKE_NODE),
+      `[${build.name}] fake node reported: ${JSON.stringify(out.broken)}`);
+    if (out.slot) {
+      assert.ok(found.items_unresolved && found.items_unresolved.detail.split(',').includes(out.slot),
+        `[${build.name}] fake base reported on ${out.slot}: ${JSON.stringify(out.broken)}`);
+    }
+  }
+});
