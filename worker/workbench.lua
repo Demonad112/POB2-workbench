@@ -623,6 +623,8 @@ end
 function M.run(request, autoConfig)
   validateOverrides = function(map) return autoConfig().validateOverrides(map) end
   M.load(request.xml)
+  -- What the XML asked for that PoB did not load (worker/import_integrity.lua), read right after load.
+  local importWarnings = M.integrity and M.integrity.check(request.xml, copiedGroups) or nil
   local imported = copy(build.configTab.input)
   if request.operation == "apply" then
     local name = apply(request.edit)
@@ -637,7 +639,7 @@ function M.run(request, autoConfig)
   scope(request.scope)
   if request.operation == "verify" or request.operation == "parity" then
     local out = configure(imported)
-    return { baseline = snapshot(out) }
+    return { baseline = snapshot(out), import_warnings = importWarnings }
   end
   if request.operation == "evidence" then
     local plan = autoConfig().plan({ active_only = true })
@@ -698,7 +700,8 @@ function M.run(request, autoConfig)
     return { groups = skillRows() }
   end
   local base = configure(imported)
-  local result = { baseline = snapshot(base), groups = groupList(), slots = slots(), profiles = object() }
+  local result = { baseline = snapshot(base), groups = groupList(), slots = slots(), profiles = object(),
+    import_warnings = importWarnings }
   for _, name in ipairs(profileNames) do
     result.profiles[name] = reviewProfile(imported, base, name, request.manual and request.manual[name])
   end

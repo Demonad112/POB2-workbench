@@ -258,6 +258,7 @@ async function ensureInitialized() {
     if (driverErr) {
       throw new Error(`PoB2 driver setup failed: ${driverErr}`);
     }
+    await installImportIntegrity();
 
     initialized = true;
     lastLoadedXmlHash = null;
@@ -336,10 +337,31 @@ function __pob2_ensure_loaded(reloadXml)
       for i, g in ipairs(self.socketGroupList or {}) do __pob2_xml_groups[i] = g end
       return result
     end
+    __pob2_import_warnings = nil
     local ok, err = pcall(loadBuildFromXML, xmlText, 'StudioBuild')
     skills.Load = origLoad
     if not ok then error(err, 0) end
+    -- worker/import_integrity.lua, the same checks the native engine runs: what the XML asked for that PoB did not load.
+    if __pob2_integrity then
+      local checked, warnings = pcall(__pob2_integrity.check, xmlText, __pob2_xml_groups)
+      __pob2_import_warnings = checked and warnings or nil
+    end
   end
+end
+
+-- Set by the worker after it fetches worker/import_integrity.lua; nil leaves import_warnings null (not checked).
+__pob2_integrity = __pob2_integrity or nil
+__pob2_import_warnings = nil
+
+function __pob2_import_warnings_json()
+  local list = __pob2_import_warnings
+  if not list then return 'null' end
+  local rows = {}
+  for _, w in ipairs(list) do
+    rows[#rows + 1] = string.format('{"code":"%s","count":%d,"message":"%s","detail":"%s"}',
+      __pob2_json_escape(w.code), __pob2_num(w.count), __pob2_json_escape(w.message), __pob2_json_escape(w.detail))
+  end
+  return '[' .. table.concat(rows, ',') .. ']'
 end
 
 -- Map a decoder (XML-order) group number to its index in the live socketGroupList.
@@ -595,11 +617,12 @@ function __pob2_run_calc(reloadXml, includeGroups, includeFlasksOff)
   end
 
   return string.format(
-    '{"groups":[%s],"defences_live":%s,"flasks_off_defences":%s,"what_if_results":[%s]}',
+    '{"groups":[%s],"defences_live":%s,"flasks_off_defences":%s,"what_if_results":[%s],"import_warnings":%s}',
     table.concat(groupsJson, ','),
     __pob2_defences_json(out),
     flasksOffJson,
-    table.concat(whatIfJson, ',')
+    table.concat(whatIfJson, ','),
+    __pob2_import_warnings_json()
   )
 end
 
@@ -1415,6 +1438,22 @@ function installCalcDriver() {
   const res = wasmModule.ccall('pob2_exec', 'string', ['string'], [getCalcDriverLua()]);
   const err = wasmModule.ccall('pob2_last_error', 'string', [], []);
   return err || (res === 'ok' ? '' : 'Driver failed to register');
+}
+
+// worker/import_integrity.lua is shared with the native engine. GitHub Pages serves the repo root, so it sits next to js/.
+// A missing file only disables the import warnings (import_warnings stays null); the calc itself is unaffected.
+async function installImportIntegrity() {
+  try {
+    const res = await fetch(resolveUrl('../worker/import_integrity.lua'), { credentials: 'same-origin' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    wasmModule.FS.writeFile('/pob2/import_integrity.lua', await res.text());
+    wasmModule.ccall('pob2_exec', 'string', ['string'],
+      ["__pob2_integrity = dofile('/pob2/import_integrity.lua'); return 'ok'"]);
+    const err = wasmModule.ccall('pob2_last_error', 'string', [], []);
+    if (err) throw new Error(err);
+  } catch (e) {
+    console.warn(`Import integrity checks unavailable: ${e.message}`);
+  }
 }
 
 function prepareXmlForRun(xml) {

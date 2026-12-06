@@ -67,7 +67,7 @@ COPY --from=builder /opt/PathOfBuilding-PoE2 /opt/PathOfBuilding-PoE2
 WORKDIR /app
 COPY autoconfig_engine.lua /app/autoconfig_engine.lua
 COPY headless_calc.lua /app/headless_calc.lua
-COPY server.py workbench_request.py workbench.lua warmup_build.xml /app/
+COPY server.py workbench_request.py workbench.lua import_integrity.lua warmup_build.xml /app/
 RUN for f in /app/*.lua; do luajit -bl "$f" > /dev/null || exit 1; done
 
 EXPOSE 8080

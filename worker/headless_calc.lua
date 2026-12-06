@@ -95,6 +95,7 @@ if requestPath and requestPath ~= "" then
   table.unpack = table.unpack or unpack
   local here = scriptDir()
   local workbench = dofile(here .. "/workbench.lua")
+  workbench.integrity = dofile(here .. "/import_integrity.lua")
   local request = assert(require("dkjson").decode(readFile(requestPath)))
   local result = workbench.run(request, function() return dofile(here .. "/autoconfig_engine.lua") end)
   result.pob_version = launch.versionNumber
@@ -122,6 +123,9 @@ local dkjson = require("dkjson")
 local here = scriptDir()
 local autoconfig = dofile(here .. "/autoconfig_engine.lua")
 local workbench = dofile(here .. "/workbench.lua")
+local integrity = dofile(here .. "/import_integrity.lua")
+integrity.install()
+workbench.integrity = integrity
 
 -- Native ConfigTab customModsList helper (replaces legacy build.configTab.input.customMods mutations)
 local function withNativeCustomMod(modLine, fn)
@@ -160,6 +164,7 @@ local function loadXml(xmlPath)
   end
   launch.promptMsg = nil
   loadBuildFromXML(xmlText, "StudioBuild")
+  return xmlText
 end
 
 local function collectDefences(out)
@@ -229,7 +234,8 @@ local function calcRow(calcFunc, idx)
 end
 
 local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff, includeGroups, overrides)
-  loadXml(xmlPath)
+  -- What the XML asked for that PoB did not load, read before any scenario override changes the build.
+  local importWarnings = integrity.check(loadXml(xmlPath))
   -- Scenario (Go deeper): validated flat config overrides, applied to the active ConfigSet before evaluating.
   local appliedOverrides = autoconfig.applyOverrides(overrides)
 
@@ -362,6 +368,7 @@ local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff, includeGroup
     stun_ailment = stunAilment,
     enemy_poise = enemyPoise,
     overrides_applied = next(appliedOverrides) and appliedOverrides or nil,
+    import_warnings = importWarnings,
   })
 end
 
