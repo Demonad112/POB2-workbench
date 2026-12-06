@@ -95,6 +95,16 @@ def calc(endpoint, xml, overrides):
         raise AssertionError(f"/api/calc {overrides} returned HTTP {error.code}: {error.read().decode()}") from error
 
 
+def main_skill(endpoint, xml):
+    """The review baseline's main group and skill, and whether PoB wrote its TotalDPS (it writes none for a skill it cannot run)."""
+    payload = json.dumps({"xml": xml, "operation": "review"}).encode()
+    request = urllib.request.Request(endpoint.rstrip("/") + "/api/workbench", data=payload,
+                                     headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=180) as result:
+        baseline = json.load(result)["baseline"]
+    return {"main_group": baseline["main_group"], "main_skill": baseline["main_skill"], "runs": "TotalDPS" in baseline["stats"]}
+
+
 def finite_block(block):
     return isinstance(block, dict) and all(
         isinstance(block.get(k), (int, float)) and not isinstance(block.get(k), bool) and math.isfinite(block[k])
@@ -110,6 +120,7 @@ def products_agree(a, b):
 
 def check_fixture(soft, endpoint, name, xml):
     results = {}
+    main = main_skill(endpoint, xml)
     for tier in TIERS:
         for level in LEVELS:
             scenario = f"{name} {tier} L{level}"
@@ -124,10 +135,22 @@ def check_fixture(soft, endpoint, name, xml):
             for row in res.get("groups") or []:
                 block = row.get("stun_ailment")
                 key = (row.get("group"), row.get("active"))
-                # PoB writes no *BuildupAvg for a skill it cannot run (weapon-type mismatch, inactive weapon set): empty.
+                # PoB writes no *BuildupAvg for a skill it cannot run (skillFlags.disable, e.g. a weapon-type mismatch): the
+                # block is empty exactly when the row reports disabled, with PoB's reason.
+                disabled = row.get("disabled")
+                soft((block == {}) == (disabled is True) and isinstance(disabled, bool),
+                     f"{scenario} {row.get('skill')!r} {key}: empty stun_ailment iff disabled", (block, disabled))
+                soft(bool(row.get("disabled_reason")) == (disabled is True),
+                     f"{scenario} {row.get('skill')!r} {key}: disabled_reason iff disabled", (disabled, row.get("disabled_reason")))
                 if soft(finite_block(block) or block == {},
                         f"{scenario} {row.get('skill')!r} {key}: stun_ailment finite, >= 0, or empty", block):
                     rows[key] = (row.get("skill"), block, row.get("average_damage"))
+            main_rows = [r for r in res.get("groups") or []
+                         if r.get("group") == main["main_group"] and r.get("skill") == main["main_skill"]]
+            if soft(bool(main_rows), f"{scenario}: a row for the main group and skill", (main["main_group"], main["main_skill"])):
+                soft(all(r.get("disabled") is (not main["runs"]) for r in main_rows),
+                     f"{scenario}: baseline TotalDPS is missing iff the main group's row is disabled",
+                     (main["runs"], [r.get("disabled") for r in main_rows]))
             soft(bool(rows), f"{scenario}: at least one groups[] row", len(rows))
             results[(tier, level)] = (poise, rows)
 

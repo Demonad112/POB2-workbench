@@ -107,13 +107,28 @@ class LuaStateRestoreTest(unittest.TestCase):
         for profile in ("mapping", "boss"):
             self.assertEqual(pick(after["profiles"][profile]["stats"]), pick(faulted["baselines"][profile]), profile)
 
+    def test_cold_and_warm_loads_list_the_same_groups(self):
+        # Issue #52. PoB fills a swap-weapon group's displaySkillList only as a side effect of building that skill's own env
+        # on a GlobalCache miss (Calcs.lua buildOutput -> buildActiveSkill), and the cache outlives a load, so a fresh
+        # daemon listed the group and every later load of the same XML did not. groups[] must not depend on load history.
+        daemon = self.server.LuaJitDaemon(POB2_DIR, self.server.LUA_DRIVER, runtime_lock=self.server.RUNTIME_LOCK)
+        try:
+            cold = self.send(daemon, "calc")
+            warm = self.send(daemon, "calc")
+        finally:
+            daemon.shutdown()
+
+        def key(res):
+            return [(g["group"], g["active"], g["skill"]) for g in res["groups"]]
+
+        self.assertTrue(key(cold))
+        self.assertEqual(key(cold), key(warm))
+        self.assertEqual([g["disabled"] for g in cold["groups"]], [g["disabled"] for g in warm["groups"]])
+
     def test_scenario_overrides_throw_leaves_next_calc_clean(self):
         # Replaces the retired analysis-mode catalog fault (autoconfig_trial in autoconfig.lua): the scenario path
         # throws after writing its overrides into the live ConfigSet; the next plain calc must match a clean one.
         overrides = {"enemyIsBoss": "Uber", "enemyLevel": 1}
-        # Prime first: a cold first load of B5 lists its weapon-swap group (Sigil of Power) and later loads of the
-        # same XML do not, so compare warm against warm and keep that engine quirk out of the restore check.
-        self.send(self.server.DAEMON, "calc")
         clean = self.send(self.server.DAEMON, "calc")
         with self.assertRaisesRegex(RuntimeError, "injected fault: calc_overrides"):
             self.send(self.server.DAEMON, "calc", overrides=overrides, fault={"point": "calc_overrides", "at": 1})

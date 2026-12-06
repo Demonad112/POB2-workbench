@@ -93,6 +93,24 @@ local function frame()
   return build.calcsTab.mainOutput
 end
 
+-- A group's active skills for the build as loaded. PoB2 fills group.displaySkillList only for groups in the env's weapon set
+-- and leaves {} for the other set's (CalcSetup.lua:2434-2437 at 5b1fd93). But calcs.buildOutput (Calcs.lua:540) also builds one
+-- MAIN env per active skill missing from GlobalCache, with that skill's own weapon set, and that env fills the other set's
+-- group too. GlobalCache outlives a load, so a cold daemon listed a swap-weapon group (B5's Sigil of Power) and a warm one did
+-- not. The group's list is therefore trusted only for a group in the weapon set the Items tab has equipped (a "both" group
+-- follows it, a swap-weapon group is locked to its slot's set: SkillsTab:GetSocketGroupWeaponSet) or the selected main group,
+-- which PoB resolves its own weapon set from (CalcSetup.lua:1074).
+local function activeSkills(group, index)
+  local list = group.displaySkillList
+  if not list then return {} end
+  local skills = build.skillsTab
+  if index == build.mainSocketGroup or skills:GetSocketGroupWeaponSet(group) == skills:GetSocketGroupWeaponSet() then
+    return list
+  end
+  return {}
+end
+M.activeSkills = activeSkills
+
 local function groupName(group, index)
   local active = group.displaySkillList and group.displaySkillList[1]
   local effect = active and active.activeEffect and active.activeEffect.grantedEffect
@@ -116,7 +134,7 @@ local function groupList()
       group = index, xml_index = xmlIndex, skill = groupName(group, index),
       enabled = group.enabled == true, included = group.includeInFullDPS == true,
       count = group.groupCount or 1, supports = supports, source = group.source,
-      active_count = #(group.displaySkillList or {}),
+      active_count = #activeSkills(group, index),
     }
   end
   for id, group in ipairs(copiedGroups) do
@@ -390,7 +408,7 @@ local function skillRows()
   local rows = {}
   for index, group in ipairs(list) do
     local oldActive = group.mainActiveSkill
-    local count = #(group.displaySkillList or {})
+    local count = #activeSkills(group, index)
     if group.enabled and count > 0 then
       for active = 1, count do
         group.mainActiveSkill = active
@@ -415,7 +433,7 @@ end
 
 local function validGroup(id)
   local group = build.skillsTab.socketGroupList[id]
-  if not group or not group.enabled or not group.displaySkillList or not group.displaySkillList[1] then
+  if not group or not group.enabled or not activeSkills(group, id)[1] then
     error("Select an enabled skill group.")
   end
   return group

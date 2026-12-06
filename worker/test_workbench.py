@@ -165,8 +165,8 @@ def check(corpus, endpoint):
         soft(review["engine"] == "native-luajit", label("review engine is native-luajit"), review.get("engine"))
         soft(review["pob_commit"] == health["pob2_commit"], label("review pob_commit equals /health (one pin)"),
              review["pob_commit"])
-        # PoB writes no TotalDPS when its main skill cannot run (a weapon-type mismatch, or a skill on the inactive weapon
-        # set): it is then absent, never NaN. check_stun ties that to the main group's empty buildup block.
+        # PoB writes no TotalDPS when its main skill cannot run (skillFlags.disable, e.g. a weapon-type mismatch): it is then
+        # absent, never NaN. check_stun ties that to the main group's row being reported disabled.
         soft(all(finite(base.get(k)) and base[k] >= 0 for k in ("FullDPS", "TotalEHP"))
              and ("TotalDPS" not in base or finite(base["TotalDPS"]) and base["TotalDPS"] >= 0),
              label("baseline FullDPS/TotalEHP finite and >= 0, TotalDPS finite and >= 0 or absent"),
@@ -322,9 +322,9 @@ def check(corpus, endpoint):
             soft(whatif["dps_delta_pct"] > 0, label("100% more damage raises DPS for a hit skill"), whatif)
             soft.applied("what_if_hit", name)
 
-        check_stun(name, xml, saved, rows, main_group, "TotalDPS" in base)
+        check_stun(name, xml, saved, rows, main_group, review["baseline"].get("main_skill"), "TotalDPS" in base)
 
-    def check_stun(name, xml, saved, rows, main_group, main_runs):
+    def check_stun(name, xml, saved, rows, main_group, main_skill, main_runs):
         """Per fixture and per row: the four buildup keys, enemy_poise, tier invariance, and the main-group block."""
         label = lambda text: f"[{name}] {text}"  # noqa: E731
         blocks = [("top-level stun_ailment", saved["stun_ailment"])] + [
@@ -334,9 +334,24 @@ def check(corpus, endpoint):
         for where, block in blocks:
             soft(all(finite(block.get(k)) and block[k] >= 0 for k in STUN_KEYS) or block == {},
                  label(f"{where} has four finite keys >= 0, or is empty"), block)
+        # PoB's own disable flag (skillFlags.disable, with its disableReason) is reported per row, and it is exactly what
+        # leaves the block empty and the row without damage.
         for r in rows:
-            if r["stun_ailment"] == {}:
-                soft(not r.get("total_dps"), label(f"row {r['group']}.{r['active']} with no buildup keys has no DPS"), r.get("total_dps"))
+            where = f"row {r['group']}.{r['active']}"
+            disabled = r.get("disabled")
+            soft(isinstance(disabled, bool), label(f"{where} reports disabled as a boolean"), disabled)
+            soft((r["stun_ailment"] == {}) == (disabled is True), label(f"{where} has an empty stun_ailment iff it is disabled"),
+                 (r["stun_ailment"], disabled))
+            soft(bool(r.get("disabled_reason")) == (disabled is True), label(f"{where} has a disabled_reason iff it is disabled"),
+                 (disabled, r.get("disabled_reason")))
+            if disabled:
+                soft(not r.get("total_dps"), label(f"{where} is disabled and has no DPS"), r.get("total_dps"))
+        # The review baseline's TotalDPS is PoB's main-skill output: missing iff the main group's row for that skill is disabled.
+        main_rows = [r for r in rows if r["group"] == main_group and r["skill"] == main_skill]
+        if soft(bool(main_rows), label("groups[] has a row for the baseline's main group and skill"), (main_group, main_skill)):
+            soft(all(r.get("disabled") is (not main_runs) for r in main_rows),
+                 label("baseline TotalDPS is missing iff the main group's row is disabled"),
+                 (main_runs, [r.get("disabled") for r in main_rows]))
         soft((saved["stun_ailment"] != {}) == main_runs, label("top-level stun_ailment is empty iff the baseline has no TotalDPS"),
              (saved["stun_ailment"], main_runs))
         soft(all(finite(saved["enemy_poise"].get(k)) and saved["enemy_poise"][k] > 0 for k in STUN_KEYS),

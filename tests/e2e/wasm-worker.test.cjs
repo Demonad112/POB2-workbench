@@ -91,6 +91,36 @@ test('WASM calc returns groups and defences for the sample build', { timeout: CA
   assert.ok(res.defences_live.TotalEHP > 0, 'expected EHP');
 });
 
+test('a first (cold) calc and a later load of the same build list the same groups; rows report disabled', { timeout: CALC_TIMEOUT_MS * 2 }, async () => {
+  // Issue #52: PoB fills a swap-weapon group's skill list only as a side effect of building its per-skill env on a GlobalCache
+  // miss, so a fresh worker listed it and later loads did not. A fresh page gives a fresh worker with an empty cache; the
+  // trailing newline changes the XML hash, which forces a real reload on the now-warm worker.
+  const fresh = await browser.newPage();
+  fresh.setDefaultTimeout(CALC_TIMEOUT_MS);
+  try {
+    await fresh.goto(`${baseUrl}/tests/e2e/harness.html`);
+    const res = await fresh.evaluate(async () => {
+      const E = window.PoB2LiveEngine;
+      const xml = window.PoB2SampleBuild.xml;
+      const cold = await E.runLiveCalculation(xml, {});
+      const warm = await E.runLiveCalculation(`${xml}\n`, {});
+      return { cold: cold.groups, warm: warm.groups };
+    });
+    const key = (g) => [g.group, g.active, g.skill];
+    assert.ok(res.cold.length > 0, 'expected socket groups');
+    assert.deepEqual(res.cold.map(key), res.warm.map(key), 'cold and warm loads list different groups');
+    for (const g of [...res.cold, ...res.warm]) {
+      assert.equal(typeof g.disabled, 'boolean', `${g.skill}: disabled must be a boolean`);
+      assert.equal(typeof g.disabled_reason === 'string', g.disabled, `${g.skill}: a reason iff disabled`);
+      // PoB writes no damage for a skill it cannot run.
+      if (g.disabled) assert.equal(g.total_dps, 0, `${g.skill}: disabled rows have no DPS`);
+    }
+    assert.deepEqual(res.cold.map((g) => g.disabled), res.warm.map((g) => g.disabled));
+  } finally {
+    await fresh.close();
+  }
+});
+
 test('What-If and flasks-off evaluation restore the loaded build', { timeout: CALC_TIMEOUT_MS }, async () => {
   const res = await inPage(async (E, xml) => {
     const base = await E.runLiveCalculation(xml, {});

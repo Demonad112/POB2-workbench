@@ -438,6 +438,38 @@ function __pob2_run_parity()
     .. ',"show_average":' .. (avg and "true" or "false") .. '}'
 end
 
+-- A group's active skills for the build as loaded; mirrors workbench.activeSkills in worker/workbench.lua (read that comment).
+-- PoB fills displaySkillList only for the env's weapon set, but calcs.buildOutput also fills the other set's group while it
+-- builds a per-skill env on a cache miss, so a first load listed a swap-weapon group that later loads did not.
+function __pob2_active_skills(sg, idx)
+  local list = sg.displaySkillList
+  if not list then return {} end
+  local skills = build.skillsTab
+  if idx == build.mainSocketGroup or skills:GetSocketGroupWeaponSet(sg) == skills:GetSocketGroupWeaponSet() then
+    return list
+  end
+  return {}
+end
+
+-- One row's calc plus whether PoB disabled the skill in it; mirrors calcRow in worker/headless_calc.lua. The calc env is the
+-- first calcs.perform call inside calcFunc, whose player.mainSkill carries the final skillFlags.disable and disableReason.
+function __pob2_calc_row(calcFunc, idx)
+  local calcs = build.calcsTab.calcs
+  local realPerform, rowEnv = calcs.perform, nil
+  calcs.perform = function(env, ...)
+    rowEnv = rowEnv or env
+    return realPerform(env, ...)
+  end
+  local ok, out = pcall(calcFunc, { mainSocketGroup = idx })
+  calcs.perform = realPerform
+  if not ok then error(out, 0) end
+  local main = rowEnv and rowEnv.player and rowEnv.player.mainSkill
+  local effect = main and main.activeEffect
+  local statSet = effect and (rowEnv.mode == 'CALCS' and effect.statSetCalcs or effect.statSet)
+  local disabled = statSet and statSet.skillFlags and statSet.skillFlags.disable and true or false
+  return out or {}, disabled, disabled and (main.disableReason or 'Disabled by PoB (no reason given)') or nil
+end
+
 function __pob2_run_calc(reloadXml, includeGroups, includeFlasksOff)
   __pob2_ensure_loaded(reloadXml)
 
@@ -450,17 +482,18 @@ function __pob2_run_calc(reloadXml, includeGroups, includeFlasksOff)
     local socketGroups = build.skillsTab.socketGroupList or {}
     local calcFunc = build.calcsTab:GetMiscCalculator()
     for idx, sg in ipairs(socketGroups) do
-      if sg.enabled and sg.displaySkillList and #sg.displaySkillList > 0 then
+      local displayList = __pob2_active_skills(sg, idx)
+      if sg.enabled and #displayList > 0 then
         local oldActive = sg.mainActiveSkill
-        local subCount = #sg.displaySkillList
-        for aIdx, active in ipairs(sg.displaySkillList) do
+        local subCount = #displayList
+        for aIdx, active in ipairs(displayList) do
           sg.mainActiveSkill = aIdx
-          local gOut = calcFunc({ mainSocketGroup = idx }) or {}
+          local gOut, disabled, disabledReason = __pob2_calc_row(calcFunc, idx)
           local showAvg = (active.activeEffect and active.activeEffect.grantedEffect and active.activeEffect.grantedEffect.statSet and active.activeEffect.grantedEffect.statSet.showAverage) or false
           local skillName = (active.activeEffect and active.activeEffect.grantedEffect and active.activeEffect.grantedEffect.name) or sg.label or ("Group " .. idx)
           local gemName = active.activeEffect and active.activeEffect.srcInstance and active.activeEffect.srcInstance.nameSpec
           table.insert(groupsJson, string.format(
-            '{"group":%d,"xml_index":%s,"active":%d,"sub_count":%d,"skill":"%s","gem":%s,"total_dps":%.2f,"combined_dps":%.2f,"average_damage":%.2f,"speed":%.3f,"show_average":%s}',
+            '{"group":%d,"xml_index":%s,"active":%d,"sub_count":%d,"skill":"%s","gem":%s,"total_dps":%.2f,"combined_dps":%.2f,"average_damage":%.2f,"speed":%.3f,"show_average":%s,"disabled":%s%s}',
             idx,
             tostring(__pob2_xml_group_index(sg) or 'null'),
             aIdx,
@@ -471,7 +504,10 @@ function __pob2_run_calc(reloadXml, includeGroups, includeFlasksOff)
             __pob2_num(gOut.CombinedDPS or gOut.TotalDPS),
             __pob2_num(gOut.AverageDamage),
             __pob2_num(gOut.Speed),
-            showAvg and "true" or "false"
+            showAvg and "true" or "false",
+            disabled and "true" or "false",
+            -- Key absent without a reason, as in the native worker.
+            disabledReason and (',"disabled_reason":"' .. __pob2_json_escape(disabledReason) .. '"') or ''
           ))
         end
         sg.mainActiveSkill = oldActive
