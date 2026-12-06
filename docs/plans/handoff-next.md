@@ -17,6 +17,7 @@ Run rules: one branch per PR (`claude/<topic>-<suffix>`), draft PR, CI green bef
 - **`.claude/settings.json`:** allows only the read-only Render calls `list_deploys`, `list_logs`, `get_service`. Add no wildcards.
 
 ## Open items (ask the owner which is next)
+0. **poe2brain adoption plan** (accepted 2026-12-06): `docs/plans/poe2brain-adoption-plan.md`, 7 items, best first. Start with item 1, the real-build corpus in CI.
 1. **Fire-build fixture** (Batch 12 done-when): not committed; the recipe (Fireball swapped into the corpus monk) is in `scenario-presets.md`.
 2. **Arbiter and T10/T16 bundles:** parked until every number has a cited source.
 3. **PR #25 (Railway):** the owner's decision; it conflicts with the Render decision.
