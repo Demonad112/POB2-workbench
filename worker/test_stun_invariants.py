@@ -16,7 +16,10 @@ PoiseThreshold MORE mods (and Condition:PinnacleBoss, which only "pinnacle atlas
 level differs only in monsterPoiseThresholdTable[level] (and armour/evasion, also pinned). Then, for every skill row:
 
   1. BuildupAvg_X * threshold_X is the same at every enemy level and every boss tier (within the 4-decimal rounding of
-     headless_calc.lua's collectStunAilment). This is checked across enemyLevel 1/60/85 x enemyIsBoss Boss/Pinnacle.
+     headless_calc.lua's collectStunAilment). This is checked across enemyLevel 1/60/85 x enemyIsBoss Boss/Pinnacle
+     for every row whose average hit is the same in both scenarios. A skill whose damage reads the enemy's own stats
+     (Fiery Death, monster explosions: a share of the enemy's life, which rises with level) changes its hit with the
+     enemy, so for that row buildup x threshold must move the same way as its average hit instead.
   2. A buildup that is 0 in one scenario is 0 in all of them (0 comes from no hit / Cannot<X> / no source type, none of
      which depend on the enemy once mitigation is pinned).
   3. threshold_X rises with enemy level (monsterPoiseThresholdTable is increasing) under a fixed tier, so an explicit
@@ -124,7 +127,7 @@ def check_fixture(soft, endpoint, name, xml):
                 # PoB writes no *BuildupAvg for a skill it cannot run (weapon-type mismatch, inactive weapon set): empty.
                 if soft(finite_block(block) or block == {},
                         f"{scenario} {row.get('skill')!r} {key}: stun_ailment finite, >= 0, or empty", block):
-                    rows[key] = (row.get("skill"), block)
+                    rows[key] = (row.get("skill"), block, row.get("average_damage"))
             soft(bool(rows), f"{scenario}: at least one groups[] row", len(rows))
             results[(tier, level)] = (poise, rows)
 
@@ -154,13 +157,13 @@ def check_fixture(soft, endpoint, name, xml):
     scenarios = sorted(results)
     ref_scenario = scenarios[0]
     ref_poise, ref_rows = results[ref_scenario]
-    for key, (skill, ref_block) in ref_rows.items():
+    for key, (skill, ref_block, ref_avg) in ref_rows.items():
         for scenario in scenarios[1:]:
             poise, rows = results[scenario]
             if key not in rows:
                 soft(False, f"{name} {skill!r} {key}: row present under {scenario}", sorted(rows))
                 continue
-            block = rows[key][1]
+            block, avg = rows[key][1], rows[key][2]
             if ref_block == {} or block == {}:
                 # Whether PoB can run a skill does not depend on the enemy's tier or level.
                 soft(ref_block == block, f"{name} {skill!r} {key}: empty in {ref_scenario} iff empty in {scenario}",
@@ -173,6 +176,12 @@ def check_fixture(soft, endpoint, name, xml):
                     # A true 0 stays 0; a tiny nonzero can round to 0 at a high threshold, so allow that case.
                     soft(ref_block[k] == block[k] or products_agree(a, b), f"{label}: zero-ness invariant",
                          (a, b))
+                elif isinstance(ref_avg, (int, float)) and isinstance(avg, (int, float)) and not math.isclose(
+                        ref_avg, avg, rel_tol=1e-6, abs_tol=1e-6):
+                    # The hit itself moved with the enemy: buildup x threshold follows it (same sign of change).
+                    pa, pb = a[0] * a[1], b[0] * b[1]
+                    soft(products_agree(a, b) or (pb > pa) == (avg > ref_avg),
+                         f"{label}: buildup x threshold moves with the average hit ({ref_avg} -> {avg})", (a, b))
                 else:
                     soft(products_agree(a, b), f"{label}: buildup x threshold invariant", (a, b))
 
