@@ -208,6 +208,26 @@ local function collectEnemyPoise(env)
   return res
 end
 
+-- One row's calc, plus whether PoB disabled the skill in that calc. calcFunc returns only the output table, so the calc env
+-- is captured from the first calcs.perform call inside it (the main-skill pass), the env whose player.mainSkill carries the
+-- final statSet.skillFlags.disable and disableReason (CalcActiveSkill.lua:170-177), including the ones CalcTriggers and CalcMirages set during perform.
+local function calcRow(calcFunc, idx)
+  local calcs = build.calcsTab.calcs
+  local realPerform, rowEnv = calcs.perform, nil
+  calcs.perform = function(env, ...)
+    rowEnv = rowEnv or env
+    return realPerform(env, ...)
+  end
+  local ok, out = pcall(calcFunc, { mainSocketGroup = idx }, false)
+  calcs.perform = realPerform
+  if not ok then error(out, 0) end
+  local main = rowEnv and rowEnv.player and rowEnv.player.mainSkill
+  local effect = main and main.activeEffect
+  local statSet = effect and (rowEnv.mode == "CALCS" and effect.statSetCalcs or effect.statSet)
+  local disabled = statSet and statSet.skillFlags and statSet.skillFlags.disable and true or false
+  return out or {}, disabled, disabled and (main.disableReason or "Disabled by PoB (no reason given)") or nil
+end
+
 local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff, includeGroups, overrides)
   loadXml(xmlPath)
   -- Scenario (Go deeper): validated flat config overrides, applied to the active ConfigSet before evaluating.
@@ -224,20 +244,25 @@ local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff, includeGroup
     local calcFunc = build.calcsTab:GetMiscCalculator()
     autoconfig.withoutFullDpsRollup(function()
     for idx, sg in ipairs(socketGroups) do
-    if sg.enabled ~= false and sg.displaySkillList and #sg.displaySkillList > 0 then
+    -- Only groups in the equipped weapon set (or the main group) are listed, so a cold and a warm load agree (see
+    -- workbench.activeSkills for why PoB's own displaySkillList is not enough).
+    local displayList = workbench.activeSkills(sg, idx)
+    if sg.enabled ~= false and #displayList > 0 then
       local oldActive = sg.mainActiveSkill
-      for aIdx, active in ipairs(sg.displaySkillList) do
+      for aIdx, active in ipairs(displayList) do
         sg.mainActiveSkill = aIdx
         -- useFullDPS=false: skip the per-call Full DPS rollup (see withoutFullDpsRollup in autoconfig_engine.lua).
-        local gOut = calcFunc({ mainSocketGroup = idx }, false) or {}
+        local gOut, disabled, reason = calcRow(calcFunc, idx)
         local showAvg = (active.activeEffect and active.activeEffect.grantedEffect and active.activeEffect.grantedEffect.statSet and active.activeEffect.grantedEffect.statSet.showAverage) or false
         local skillName = (active.activeEffect and active.activeEffect.grantedEffect and active.activeEffect.grantedEffect.name) or sg.label or ("Group " .. idx)
         groups[#groups + 1] = {
           group = idx,
           xml_index = autoconfig.xmlGroupIndex(sg),
           active = aIdx,
-          sub_count = #sg.displaySkillList,
+          sub_count = #displayList,
           skill = tostring(skillName),
+          -- The gem this active skill comes from (a minion or granted effect is named apart from its gem).
+          gem = active.activeEffect and active.activeEffect.srcInstance and active.activeEffect.srcInstance.nameSpec or nil,
           total_dps = math.floor(numOrZero(gOut.TotalDPS) * 100 + 0.5) / 100,
           combined_dps = math.floor(numOrZero(gOut.CombinedDPS or gOut.TotalDPS) * 100 + 0.5) / 100,
           average_damage = math.floor(numOrZero(gOut.AverageDamage) * 100 + 0.5) / 100,
@@ -245,6 +270,10 @@ local function evaluateBuild(xmlPath, whatIfPath, includeFlasksOff, includeGroup
           show_average = showAvg and true or false,
           -- Per-skill buildup from this row's own calc (same output the DPS above comes from).
           stun_ailment = collectStunAilment(gOut),
+          -- PoB cannot run this skill (skillFlags.disable): no TotalDPS, no buildup keys. disabled_reason is PoB's own
+          -- activeSkill.disableReason text, absent when PoB gives none.
+          disabled = disabled,
+          disabled_reason = reason,
         }
       end
       sg.mainActiveSkill = oldActive
