@@ -2,7 +2,7 @@
 
 import re
 
-OPERATIONS = ("review", "scan", "support_options", "compare", "apply", "verify", "parity", "evidence")
+OPERATIONS = ("review", "scan", "support_options", "compare", "apply", "verify", "parity", "evidence", "export")
 PROFILES = ("mapping", "boss")
 BOOLEAN_OPTIONS = {
     "conditionCritRecently", "conditionKilledRecently", "conditionEnemyOnProfaneGround",

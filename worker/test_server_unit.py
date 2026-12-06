@@ -74,6 +74,14 @@ class TestWorkbenchRequestValidation(unittest.TestCase):
         }
         self.assertEqual(workbench_request.validate(compare_req)["operation"], "compare")
 
+    def test_export_needs_only_the_xml_and_is_never_cached(self):
+        self.assertEqual(workbench_request.validate({"xml": SAMPLE_XML, "operation": "export"})["operation"], "export")
+        calls = []
+        with mock.patch.object(server.DAEMON, "request", side_effect=lambda *a, **k: calls.append(a) or {"xml": "<x/>"}):
+            for _ in range(2):
+                server.run_workbench({"xml": SAMPLE_XML, "operation": "export"})
+        self.assertEqual(len(calls), 2, "export must recalculate every time, like apply")
+
     def test_rejects_invalid_operation_or_mixed_slots(self):
         with self.assertRaises(ValueError):
             workbench_request.validate({"xml": SAMPLE_XML, "operation": "unknown_op"})

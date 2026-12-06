@@ -625,6 +625,11 @@ function M.run(request, autoConfig)
     frame()
     return { xml = saveBuild(), name = name }
   end
+  if request.operation == "export" then
+    -- The build as PoB saves it, with no edit: a fresh load of this XML must calculate the same stats (round trip).
+    frame()
+    return { xml = saveBuild() }
+  end
   scope(request.scope)
   if request.operation == "verify" or request.operation == "parity" then
     local out = configure(imported)

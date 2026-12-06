@@ -780,7 +780,13 @@ function __pob2_passive_top_nodes(reloadXml, maxDist)
         table.insert(statLines, tostring(node.sd[j]))
       end
     end
+    local pathIds = {}
+    for pn in pairs(pathNodes) do pathIds[#pathIds + 1] = tostring(pn.id) end
+    table.sort(pathIds)
     table.insert(scored, {
+      path = pathIds,
+      new_dps = nd,
+      new_ehp = ne,
       id = tostring(node.id or ''),
       name = node.name or ('Node ' .. tostring(node.id)),
       node_type = node.type or 'Normal',
@@ -835,11 +841,12 @@ function __pob2_passive_top_nodes(reloadXml, maxDist)
   table.sort(leaves, function(a, b) return a.impact < b.impact end)
 
   local function encodeNode(x)
+    -- path: every node the forecast allocated (the target plus the nodes on its way); new_*: the forecast's raw values.
     return string.format(
-      '{"id":"%s","name":"%s","node_type":"%s","cost":%d,"dps_delta_pct":%.2f,"dps_per_point":%.2f,"ehp_delta_pct":%.2f,"ehp_per_point":%.2f,"stats":"%s"}',
+      '{"id":"%s","name":"%s","node_type":"%s","cost":%d,"dps_delta_pct":%.2f,"dps_per_point":%.2f,"ehp_delta_pct":%.2f,"ehp_per_point":%.2f,"stats":"%s","path":["%s"],"new_dps":%.17g,"new_ehp":%.17g}',
       __pob2_json_escape(x.id), __pob2_json_escape(x.name), __pob2_json_escape(x.node_type),
       x.cost or 1, x.dps_pct, x.dps_per_pt or x.dps_pct, x.ehp_pct, x.ehp_per_pt or x.ehp_pct,
-      __pob2_json_escape(x.stats)
+      __pob2_json_escape(x.stats), table.concat(x.path, '","'), x.new_dps, x.new_ehp
     )
   end
 
@@ -856,7 +863,7 @@ function __pob2_passive_top_nodes(reloadXml, maxDist)
   end
 
   return string.format(
-    '{"skill":"%s","allocated_count":%d,"evaluated_candidates":%d,"evaluated_leaves":%d,"base_dps":%.2f,"base_ehp":%.2f,"top_dps":[%s],"top_ehp":[%s],"weakest_leaves":[%s]}',
+    '{"skill":"%s","allocated_count":%d,"evaluated_candidates":%d,"evaluated_leaves":%d,"base_dps":%.17g,"base_ehp":%.17g,"top_dps":[%s],"top_ehp":[%s],"weakest_leaves":[%s]}',
     __pob2_json_escape(skillName),
     allocCount, #candidates, math.min(40, #leafCands),
     baseDps, baseEhp,
@@ -970,8 +977,9 @@ function __pob2_support_chunk(startIdx, endIdx)
   local last = math.min(endIdx, #st.candidates)
   for i = startIdx, last do
     local gemData = st.candidates[i]
+    local level = build.skillsTab:ProcessGemLevel(gemData)
     sg.gemList[idx] = {
-      level = build.skillsTab:ProcessGemLevel(gemData),
+      level = level,
       quality = 0,
       count = 1,
       enabled = true,
@@ -997,6 +1005,10 @@ function __pob2_support_chunk(startIdx, endIdx)
         local manaWarn = (manaDelta >= 15) or (st.baseMana > 0 and nm >= st.baseMana * 1.25)
         table.insert(st.results, {
           name = gemData.name or gemData.id,
+          id = gemData.id,
+          skill_id = gemData.grantedEffectId,
+          level = level,
+          combined_new = nd,
           dps_pct = dp,
           combined_flat = nd - st.baseCombined,
           total_flat = nt - st.baseTotal,
@@ -1021,9 +1033,9 @@ function __pob2_support_finish()
   local function encSup(x)
     local role = x.is_burst and 'Burst / Bossing' or (x.is_lineage and 'Lineage Support' or 'Mapping & Bossing')
     return string.format(
-      '{"name":"%s","dps_delta_pct":%.2f,"combined_delta_flat":%.2f,"total_delta_flat":%.2f,"mana_cost_new":%.1f,"mana_delta":%.1f,"mana_warning":%s,"is_lineage":%s,"is_burst":%s,"role":"%s","tags":"%s"}',
-      __pob2_json_escape(x.name),
-      x.dps_pct, x.combined_flat, x.total_flat,
+      '{"name":"%s","id":"%s","skill_id":"%s","level":%d,"dps_delta_pct":%.2f,"combined_delta_flat":%.2f,"combined_dps_new":%.17g,"total_delta_flat":%.2f,"mana_cost_new":%.1f,"mana_delta":%.1f,"mana_warning":%s,"is_lineage":%s,"is_burst":%s,"role":"%s","tags":"%s"}',
+      __pob2_json_escape(x.name), __pob2_json_escape(x.id), __pob2_json_escape(x.skill_id), tonumber(x.level) or 1,
+      x.dps_pct, x.combined_flat, x.combined_new, x.total_flat,
       x.mana_new, x.mana_delta,
       x.mana_warning and 'true' or 'false',
       x.is_lineage and 'true' or 'false',

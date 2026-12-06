@@ -532,7 +532,7 @@ def run_workbench(workbench: dict) -> dict:
         json.dumps(cache_input, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
 
-    cacheable = workbench["operation"] not in ("apply", "verify")
+    cacheable = workbench["operation"] not in ("apply", "verify", "export")
     if cacheable:
         with target_daemon.cache_lock:
             if cache_key in target_daemon.cache:
