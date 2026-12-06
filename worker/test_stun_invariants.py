@@ -8,19 +8,23 @@ PoB2 5b1fd93, src/Modules/CalcOffence.lua:5568-5588, for each ailment X in Heavy
 
 poiseAvg is built from the per-type HitAverage/CritAverage, which already include the enemy's resist, penetration and
 damage-taken multiplier (CalcOffence.lua:4373-4391). Boss tiers and enemy level move those mitigation inputs too, so this
-file pins them with explicit config (an explicit input wins over a tier's placeholder), as test_workbench.py does. With
-mitigation pinned, None and Pinnacle differ only in the PoiseThreshold MORE mods, and level differs only in
-monsterPoiseThresholdTable[level] (and armour/evasion, also pinned). Then, for every skill row:
+file pins them with explicit config (an explicit input wins over a tier's placeholder), as test_workbench.py does. None
+is not compared: every boss tier makes the enemy Unique (Condition:Unique, RareOrUnique, CurseEffectOnSelf and
+ExposureEffectOnSelf MORE -50, ConfigOptions.lua:2017-2024), which a build's own mods can key on (more damage against
+Unique enemies, a curse that lowers the enemy's threshold). With mitigation pinned, Boss and Pinnacle differ only in the
+PoiseThreshold MORE mods (and Condition:PinnacleBoss, which only "pinnacle atlas boss in your presence" mods read), and
+level differs only in monsterPoiseThresholdTable[level] (and armour/evasion, also pinned). Then, for every skill row:
 
   1. BuildupAvg_X * threshold_X is the same at every enemy level and every boss tier (within the 4-decimal rounding of
-     headless_calc.lua's collectStunAilment). This is checked across enemyLevel 1/60/85 x enemyIsBoss None/Pinnacle.
+     headless_calc.lua's collectStunAilment). This is checked across enemyLevel 1/60/85 x enemyIsBoss Boss/Pinnacle.
   2. A buildup that is 0 in one scenario is 0 in all of them (0 comes from no hit / Cannot<X> / no source type, none of
      which depend on the enemy once mitigation is pinned).
   3. threshold_X rises with enemy level (monsterPoiseThresholdTable is increasing) under a fixed tier, so an explicit
      enemyLevel override actually reached env.enemyLevel. PoB's Pinnacle tier only sets a level *placeholder*
      (ConfigOptions.lua:2078), which an explicit input wins over (ConfigTab.lua:1160).
-  4. At a fixed level, Pinnacle/None thresholds follow the tier's PoiseThreshold MORE mods (ConfigOptions.lua:2066-2067:
-     MORE 500 and MORE 838, product 6 * 9.38), allowing for the floor on each side.
+  4. At a fixed level, Pinnacle/Boss thresholds follow the tiers' PoiseThreshold MORE mods (ConfigOptions.lua:2024-2025
+     and 2066-2067: Boss MORE 500 and 213, Pinnacle MORE 500 and 838, ratio 9.38 / 3.13), allowing for the floor on
+     each side.
 
 Every check is soft (same pattern as test_workbench.py): failures are collected with actual values and reported at the
 end. Runs against a live worker: python3 worker/test_stun_invariants.py --endpoint http://127.0.0.1:8080
@@ -37,7 +41,7 @@ import zlib
 
 KEYS = ("HeavyStun", "Freeze", "Electrocute", "Pin")
 LEVELS = (1, 60, 85)  # 85 is data.misc.MaxEnemyLevel at 5b1fd93; the worker caps there too.
-TIERS = ("None", "Pinnacle")
+TIERS = ("Boss", "Pinnacle")
 # Everything a tier or level changes besides the poise threshold (ConfigOptions.lua:2015-2130), held fixed. Uber is
 # excluded: its enemy DamageTaken MORE -70 (ConfigOptions.lua:2088) scales hit damage, so buildup, by 0.3; test_workbench.py
 # checks that ratio.
@@ -46,7 +50,7 @@ PIN_MITIGATION = {
     "enemyArmour": 1000, "enemyEvasion": 1000, "enemyPhysicalOverwhelm": 0,
     "enemyFirePen": 0, "enemyColdPen": 0, "enemyLightningPen": 0,
 }
-PINNACLE_PRODUCT = (1 + 500 / 100) * (1 + 838 / 100)  # ConfigOptions.lua:2066-2067
+PINNACLE_OVER_BOSS = (1 + 838 / 100) / (1 + 213 / 100)  # ConfigOptions.lua:2066-2067 over 2024-2025 (MORE 500 cancels)
 ROUND = 0.00005  # collectStunAilment rounds to 4 decimals: |reported - true| <= 0.5e-4
 
 DEFAULT_CORPUS = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "corpus"
@@ -133,15 +137,15 @@ def check_fixture(soft, endpoint, name, xml):
             soft(all(x < y for x, y in zip(values, values[1:])),
                  f"{name} {tier}: enemy_poise.{k} strictly rises over enemyLevel {LEVELS}", values)
 
-    # 4. Pinnacle/None threshold ratio at each level follows the tier's PoiseThreshold MORE product.
+    # 4. Pinnacle/Boss threshold ratio at each level follows the tiers' PoiseThreshold MORE products.
     for level in LEVELS:
-        if ("None", level) not in results or ("Pinnacle", level) not in results:
+        if ("Boss", level) not in results or ("Pinnacle", level) not in results:
             continue
-        base, pin = results[("None", level)][0], results[("Pinnacle", level)][0]
+        base, pin = results[("Boss", level)][0], results[("Pinnacle", level)][0]
         for k in KEYS:
-            # base = floor(T*m), pin = floor(T*m*P) for the same T*m >= base: pin in [floor(base*P), floor((base+1)*P)].
-            lo, hi = math.floor(base[k] * PINNACLE_PRODUCT), math.floor((base[k] + 1) * PINNACLE_PRODUCT)
-            soft(lo <= pin[k] <= hi, f"{name} L{level}: Pinnacle enemy_poise.{k} in [{lo}, {hi}] from None {base[k]}",
+            # base = floor(X), pin = floor(X*P) for the same X >= base: pin in [floor(base*P), floor((base+1)*P)].
+            lo, hi = math.floor(base[k] * PINNACLE_OVER_BOSS), math.floor((base[k] + 1) * PINNACLE_OVER_BOSS)
+            soft(lo <= pin[k] <= hi, f"{name} L{level}: Pinnacle enemy_poise.{k} in [{lo}, {hi}] from Boss {base[k]}",
                  pin[k])
 
     # 1 + 2. Per row and ailment: buildup*threshold invariant, and zero-ness invariant, across all scenarios.

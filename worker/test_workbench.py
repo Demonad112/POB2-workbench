@@ -26,9 +26,15 @@ from poise_reference import MONSTER_POISE_THRESHOLD, TIER_POISE_MORE, UBER_DAMAG
 
 STUN_KEYS = ("HeavyStun", "Freeze", "Electrocute", "Pin")
 TIERS = ("None", "Boss", "Pinnacle", "Uber")
-# Fixes everything a boss tier changes besides its threshold, so buildup x threshold can be compared across tiers. The
-# tiers otherwise move enemy level, resists, penetration, armour and evasion (ConfigOptions.lua:2015-2130).
+# Fixes everything a boss tier changes besides its threshold and its enemy mods, so buildup x threshold can be compared
+# across tiers. The tiers otherwise move enemy level, resists, penetration, armour and evasion (ConfigOptions.lua:2015-2130).
+# Boss, Pinnacle and Uber also make the enemy Unique (Condition:Unique, RareOrUnique, CurseEffectOnSelf and
+# ExposureEffectOnSelf MORE -50), which a build's own mods can key on, so None is compared with nothing: Pinnacle is
+# compared with Boss (same enemy mods but Condition:PinnacleBoss) and Uber with Pinnacle (same but DamageTaken MORE -70).
 PIN_LEVEL = 80
+# A second enemy level for the table check: a build's threshold mods scale the table value, so the ratio of two levels'
+# thresholds is the table's ratio whatever the build.
+LOW_LEVEL = 70
 PIN_ENEMY = {
     "enemyLevel": PIN_LEVEL, "enemyFireResist": 10, "enemyColdResist": 10, "enemyLightningResist": 10,
     "enemyChaosResist": 10, "enemyArmour": 1000, "enemyEvasion": 1000, "enemyPhysicalOverwhelm": 0,
@@ -103,13 +109,19 @@ def input_attrs(node):
 
 
 def gear_candidate(root):
-    """First filled non-flask, non-charm slot of the active item set, with the item's own raw text."""
+    """First filled non-flask, non-charm slot of the active item set, with the item's own raw text.
+
+    Only slots PoB shows count: with useSecondWeaponSet the "Weapon 1/2" slots are hidden and the "Swap" ones live, and
+    the other way round without it (ItemsTab.lua). The workbench refuses an edit to a hidden slot."""
     items = root.find("Items")
     sets = items.findall("ItemSet")
     active = next((s for s in sets if s.get("id") == items.get("activeItemSet")), sets[0])
+    second = (active.get("useSecondWeaponSet") or items.get("useSecondWeaponSet")) == "true"
     for slot in active.findall("Slot"):
         name, item_id = slot.get("name", ""), slot.get("itemId", "0")
         if item_id == "0" or name.startswith(("Flask", "Charm")):
+            continue
+        if name.startswith("Weapon") and name.endswith(" Swap") != second:
             continue
         item = items.find(f'Item[@id="{item_id}"]')
         if item is not None and (item.text or "").strip():
@@ -188,13 +200,18 @@ def check(corpus, endpoint):
         soft(all(1 <= xi <= len(skills) for _, xi in pairs) and len(pairs) <= len(skills),
              label("xml_index within the XML's skills; ghost groups dropped, never added"), (pairs, len(skills)))
         names = lambda xi: {gem.get("nameSpec") for gem in skills[xi - 1].findall("Gem")}  # noqa: E731
-        # (The first active skill of a group; later ones, like Projectile on Staggering Palm, are granted, not socketed.)
+        # A row's gem is the gem its active skill comes from, not the skill's own name: a minion gem shows "<gem> Minion"
+        # and a gem's extra granted effect can be unnamed (Mirage Deadeye). (The first active skill of a group; later
+        # ones, like Projectile on Staggering Palm, are granted, not socketed.)
         firsts = [r for r in rows if r.get("xml_index") and r["active"] == 1]
-        soft(all(r["skill"] in names(r["xml_index"]) for r in firsts),
-             label("each group's first skill is a gem of the XML skill its xml_index names"),
-             [(r["group"], r["xml_index"], r["skill"]) for r in firsts if r["skill"] not in names(r["xml_index"])][:3])
-        soft({(row["group"], row["xml_index"]) for row in review["groups"] if row.get("group") and row.get("xml_index")} == set(pairs),
-             label("review's groups carry the same xml_index mapping as /api/calc"), pairs)
+        soft(all(r.get("gem") in names(r["xml_index"]) for r in firsts),
+             label("each group's first skill comes from a gem of the XML skill its xml_index names"),
+             [(r["group"], r["xml_index"], r.get("gem"), r["skill"]) for r in firsts if r.get("gem") not in names(r["xml_index"])][:3])
+        # review lists every live group; /api/calc only those with an active skill (a weapon-swap group has none), so the
+        # two agree on the groups they share, and review lists every group /api/calc does.
+        review_pairs = {row["group"]: row["xml_index"] for row in review["groups"] if row.get("group") and row.get("xml_index")}
+        soft(all(review_pairs.get(group) == xi for group, xi in pairs),
+             label("review's groups carry the same xml_index mapping as /api/calc"), (sorted(review_pairs.items()), pairs))
 
         # main_group comes from the build's own mainSocketGroup (XML numbering), mapped through xml_index.
         xml_main = int(declared.get("mainSocketGroup", "1"))
@@ -209,7 +226,14 @@ def check(corpus, endpoint):
             soft(scoped["stats"]["FullDPS"] <= base["FullDPS"] * (1 + 1e-9) + 0.01,
                  label(f"scoping out group {row['xml_index']} does not raise FullDPS"), scoped["stats"]["FullDPS"])
             soft(scoped["main_group"] == main_group, label("scope keeps the main group"), scoped["main_group"])
-        if included:
+        # Scoping out a group that is not in Full DPS changes nothing (most imported builds include no group at all).
+        excluded = [row for row in listed if row.get("group") and row.get("xml_index") and not row.get("included")]
+        for row in excluded[:1]:
+            scoped = workbench("review", xml, scope={str(row["xml_index"]): False})["baseline"]
+            soft.close(scoped["stats"]["FullDPS"], base["FullDPS"], rel=1e-9, abs=0.01,
+                       label=label(f"scoping out group {row['xml_index']}, not in Full DPS, leaves FullDPS"))
+            soft(scoped["main_group"] == main_group, label("scope keeps the main group"), scoped["main_group"])
+        if included or excluded:
             soft.applied("scope", name)
 
         # Boss decisions: a borderline switch's on_minus_off equals the FullDPS you get by forcing it on.
@@ -259,10 +283,11 @@ def check(corpus, endpoint):
             item = {"kind": "gear", "slot": slot, "raw": raw}
             trials = workbench("compare", xml, profiles=profiles,
                                candidates=[item, {**item, "raw": "Not an item"}, item])["results"]
-            soft(abs(trials[0]["profiles"]["boss"]["delta"]["FullDPS"]) < 0.01,
-                 label(f"same {slot} item is a zero delta"), trials[0]["profiles"]["boss"]["delta"]["FullDPS"])
-            soft(bool(trials[1]["error"]), label("invalid item reports an error"), trials[1])
-            soft(trials[2]["profiles"] == trials[0]["profiles"], label("repeat trial is deterministic"), None)
+            if soft(all("profiles" in trials[i] for i in (0, 2)), label(f"same {slot} item trials have profiles"), trials[0]):
+                soft(abs(trials[0]["profiles"]["boss"]["delta"]["FullDPS"]) < 0.01,
+                     label(f"same {slot} item is a zero delta"), trials[0]["profiles"]["boss"]["delta"]["FullDPS"])
+                soft(trials[2]["profiles"] == trials[0]["profiles"], label("repeat trial is deterministic"), None)
+            soft(bool(trials[1].get("error")), label("invalid item reports an error"), trials[1])
             swapped = ET.fromstring(workbench("apply", xml, edit=item)["xml"])
             soft(swapped.find(f'./Items/ItemSet/Slot[@name="{slot}"]').get("itemId") != item_id,
                  label("applied item gets a new item id"), None)
@@ -316,21 +341,30 @@ def check(corpus, endpoint):
                  label(f"row {r['group']}.{r['active']} stun_ailment equals the scan row's PoB *BuildupAvg"),
                  (r["stun_ailment"], expected))
 
-        # Tiers at a pinned level and pinned enemy mitigation.
-        per_tier = {}
-        for tier in TIERS:
-            data = calc(xml, {**PIN_ENEMY, "enemyIsBoss": tier})
-            per_tier[tier] = data
-            for k in STUN_KEYS:
-                expected = poise_threshold(PIN_LEVEL, tier)
-                soft(abs(data["enemy_poise"].get(k, -1) - expected) <= 1,
-                     label(f"enemy_poise {k} under {tier} = floor(table[{PIN_LEVEL}] x tier MORE)"),
-                     (data["enemy_poise"].get(k), expected))
-        soft(per_tier["Uber"]["enemy_poise"] == per_tier["Pinnacle"]["enemy_poise"], label("Uber enemy_poise equals Pinnacle"),
-             (per_tier["Uber"]["enemy_poise"], per_tier["Pinnacle"]["enemy_poise"]))
-        soft(MONSTER_POISE_THRESHOLD[PIN_LEVEL - 1] == per_tier["None"]["enemy_poise"]["HeavyStun"],
-             label("None-tier threshold equals PoB's table value (no other threshold mods on this build)"),
-             per_tier["None"]["enemy_poise"])
+        # Tiers at a pinned level and pinned enemy mitigation. PoB's threshold is floor(table[level] x the enemy's
+        # PoiseThreshold mods), and those include the build's own (an aura or curse that lowers the enemy's threshold).
+        per_tier = {tier: calc(xml, {**PIN_ENEMY, "enemyIsBoss": tier}) for tier in TIERS}
+        poise = {tier: per_tier[tier]["enemy_poise"] for tier in TIERS}
+        low = calc(xml, {**PIN_ENEMY, "enemyLevel": LOW_LEVEL, "enemyIsBoss": "None"}, include_groups=False)["enemy_poise"]
+        table, table_low = MONSTER_POISE_THRESHOLD[PIN_LEVEL - 1], MONSTER_POISE_THRESHOLD[LOW_LEVEL - 1]
+        level_ratio = table_low / table
+        tier_ratio = math.prod(1 + v / 100 for v in TIER_POISE_MORE["Pinnacle"]) / math.prod(1 + v / 100 for v in TIER_POISE_MORE["Boss"])
+        for k in STUN_KEYS:
+            # Each side is floored, so the scaled value may be off by the ratio plus one.
+            soft(abs(low[k] - poise["None"][k] * level_ratio) <= 1 + level_ratio,
+                 label(f"enemy_poise {k} at level {LOW_LEVEL} = level {PIN_LEVEL} x table[{LOW_LEVEL}] / table[{PIN_LEVEL}]"),
+                 (low[k], poise["None"][k] * level_ratio))
+            soft(abs(poise["Pinnacle"][k] - poise["Boss"][k] * tier_ratio) <= 1 + tier_ratio,
+                 label(f"enemy_poise {k} under Pinnacle = Boss x the tiers' PoiseThreshold MORE ratio"),
+                 (poise["Pinnacle"][k], poise["Boss"][k] * tier_ratio))
+            # A key the build leaves alone at None is exactly PoB's table value times each tier's MORE mods.
+            if poise["None"][k] == table:
+                for tier in TIERS:
+                    expected = poise_threshold(PIN_LEVEL, tier)
+                    soft(abs(poise[tier][k] - expected) <= 1,
+                         label(f"enemy_poise {k} under {tier} = floor(table[{PIN_LEVEL}] x tier MORE)"), (poise[tier][k], expected))
+                soft.applied("poise_table", name)
+        soft(poise["Uber"] == poise["Pinnacle"], label("Uber enemy_poise equals Pinnacle"), (poise["Uber"], poise["Pinnacle"]))
 
         def product(tier, row_pick, k):
             data = per_tier[tier]
@@ -339,15 +373,15 @@ def check(corpus, endpoint):
             return block[k] * data["enemy_poise"][k], data["enemy_poise"][k]
 
         # buildup x threshold is hit damage x PoB's scale, so it does not move with the tier's threshold. Rounding of the
-        # four-decimal buildup bounds the error at 0.00005 x threshold per side. Uber also takes 70% less damage.
+        # four-decimal buildup bounds the error at 0.00005 x threshold per side. Uber also takes 70% less damage. (A build
+        # mod keyed on a pinnacle boss being present would also move Pinnacle against Boss.)
         for pick in [None] + [(r["group"], r["active"]) for r in rows]:
             where = "top-level" if pick is None else f"row {pick[0]}.{pick[1]}"
             for k in STUN_KEYS:
-                ref, ref_t = product("None", pick, k)
-                for tier in ("Boss", "Pinnacle"):
-                    value, t = product(tier, pick, k)
-                    soft(abs(value - ref) <= 0.00005 * (t + ref_t) + 1e-4 * max(value, ref),
-                         label(f"{where} {k}: buildup x threshold under {tier} equals None"), (value, ref))
+                ref, ref_t = product("Boss", pick, k)
+                value, t = product("Pinnacle", pick, k)
+                soft(abs(value - ref) <= 0.00005 * (t + ref_t) + 1e-4 * max(value, ref),
+                     label(f"{where} {k}: buildup x threshold under Pinnacle equals Boss"), (value, ref))
                 uber, ut = product("Uber", pick, k)
                 pinn, pt = product("Pinnacle", pick, k)
                 scale = 1 + UBER_DAMAGE_TAKEN_MORE / 100
@@ -362,7 +396,8 @@ def check(corpus, endpoint):
         soft.run(f"corpus {name}", lambda name=name: check_build(name))
 
     # A conditional invariant must have had something to check somewhere in the corpus, or it proves nothing.
-    for invariant in ("scope", "on_minus_off", "support", "gear", "explicit_config", "what_if_hit", "stun_tiers"):
+    for invariant in ("scope", "on_minus_off", "support", "gear", "explicit_config", "what_if_hit", "stun_tiers",
+                      "poise_table"):
         soft(bool(soft.exercised.get(invariant)), f"conditional invariant '{invariant}' ran on at least one fixture",
              soft.exercised)
     print("conditional invariants ran on:", {k: v for k, v in sorted(soft.exercised.items())})
