@@ -121,7 +121,9 @@ def check_fixture(soft, endpoint, name, xml):
             for row in res.get("groups") or []:
                 block = row.get("stun_ailment")
                 key = (row.get("group"), row.get("active"))
-                if soft(finite_block(block), f"{scenario} {row.get('skill')!r} {key}: stun_ailment finite, >= 0", block):
+                # PoB writes no *BuildupAvg for a skill it cannot run (weapon-type mismatch, inactive weapon set): empty.
+                if soft(finite_block(block) or block == {},
+                        f"{scenario} {row.get('skill')!r} {key}: stun_ailment finite, >= 0, or empty", block):
                     rows[key] = (row.get("skill"), block)
             soft(bool(rows), f"{scenario}: at least one groups[] row", len(rows))
             results[(tier, level)] = (poise, rows)
@@ -159,6 +161,11 @@ def check_fixture(soft, endpoint, name, xml):
                 soft(False, f"{name} {skill!r} {key}: row present under {scenario}", sorted(rows))
                 continue
             block = rows[key][1]
+            if ref_block == {} or block == {}:
+                # Whether PoB can run a skill does not depend on the enemy's tier or level.
+                soft(ref_block == block, f"{name} {skill!r} {key}: empty in {ref_scenario} iff empty in {scenario}",
+                     (ref_block, block))
+                continue
             for k in KEYS:
                 a, b = (ref_block[k], ref_poise[k]), (block[k], poise[k])
                 label = f"{name} {skill!r} {key} {k}: {ref_scenario} vs {scenario}"

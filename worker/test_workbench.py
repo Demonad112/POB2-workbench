@@ -165,8 +165,12 @@ def check(corpus, endpoint):
         soft(review["engine"] == "native-luajit", label("review engine is native-luajit"), review.get("engine"))
         soft(review["pob_commit"] == health["pob2_commit"], label("review pob_commit equals /health (one pin)"),
              review["pob_commit"])
-        soft(all(finite(base.get(k)) and base[k] >= 0 for k in ("FullDPS", "TotalDPS", "TotalEHP")),
-             label("baseline FullDPS/TotalDPS/TotalEHP finite and >= 0"), {k: base.get(k) for k in ("FullDPS", "TotalDPS", "TotalEHP")})
+        # PoB writes no TotalDPS when its main skill cannot run (a weapon-type mismatch, or a skill on the inactive weapon
+        # set): it is then absent, never NaN. check_stun ties that to the main group's empty buildup block.
+        soft(all(finite(base.get(k)) and base[k] >= 0 for k in ("FullDPS", "TotalEHP"))
+             and ("TotalDPS" not in base or finite(base["TotalDPS"]) and base["TotalDPS"] >= 0),
+             label("baseline FullDPS/TotalEHP finite and >= 0, TotalDPS finite and >= 0 or absent"),
+             {k: base.get(k) for k in ("FullDPS", "TotalDPS", "TotalEHP")})
         soft(base["TotalEHP"] > 0, label("baseline TotalEHP > 0"), base["TotalEHP"])
         declared = root.find("Build")
         soft((review["baseline"]["context"]["class_name"], review["baseline"]["context"]["ascendancy_name"])
@@ -183,7 +187,9 @@ def check(corpus, endpoint):
         soft(parity["pob_commit"] == health["pob2_commit"], label("parity pob_commit equals /health"), parity["pob_commit"])
         soft(parity["baseline"]["main_group"] == main_group, label("parity main_group equals review"),
              parity["baseline"]["main_group"])
-        for key in ("FullDPS", "TotalDPS", "TotalEHP"):
+        soft(("TotalDPS" in parity["baseline"]["stats"]) == ("TotalDPS" in base), label("parity has TotalDPS iff review has it"),
+             parity["baseline"]["stats"].get("TotalDPS"))
+        for key in [k for k in ("FullDPS", "TotalDPS", "TotalEHP") if k in base]:
             soft.close(parity["baseline"]["stats"].get(key), base[key], rel=1e-4, abs=0.1, label=label(f"parity {key} equals review"))
 
         # Group numbering: xml_index is the decoder's <Skill> number; PoB drops ghost groups, so live numbers can be lower.
@@ -316,15 +322,23 @@ def check(corpus, endpoint):
             soft(whatif["dps_delta_pct"] > 0, label("100% more damage raises DPS for a hit skill"), whatif)
             soft.applied("what_if_hit", name)
 
-        check_stun(name, xml, saved, rows, main_group)
+        check_stun(name, xml, saved, rows, main_group, "TotalDPS" in base)
 
-    def check_stun(name, xml, saved, rows, main_group):
+    def check_stun(name, xml, saved, rows, main_group, main_runs):
         """Per fixture and per row: the four buildup keys, enemy_poise, tier invariance, and the main-group block."""
         label = lambda text: f"[{name}] {text}"  # noqa: E731
         blocks = [("top-level stun_ailment", saved["stun_ailment"])] + [
             (f"row {r['group']}.{r['active']} stun_ailment", r["stun_ailment"]) for r in rows]
+        # PoB writes the four *BuildupAvg keys for every skill it calculates and none for one it cannot run, so a block
+        # has all four keys or none; a row with none deals no damage.
         for where, block in blocks:
-            soft(all(finite(block.get(k)) and block[k] >= 0 for k in STUN_KEYS), label(f"{where} has four finite keys >= 0"), block)
+            soft(all(finite(block.get(k)) and block[k] >= 0 for k in STUN_KEYS) or block == {},
+                 label(f"{where} has four finite keys >= 0, or is empty"), block)
+        for r in rows:
+            if r["stun_ailment"] == {}:
+                soft(not r.get("total_dps"), label(f"row {r['group']}.{r['active']} with no buildup keys has no DPS"), r.get("total_dps"))
+        soft((saved["stun_ailment"] != {}) == main_runs, label("top-level stun_ailment is empty iff the baseline has no TotalDPS"),
+             (saved["stun_ailment"], main_runs))
         soft(all(finite(saved["enemy_poise"].get(k)) and saved["enemy_poise"][k] > 0 for k in STUN_KEYS),
              label("enemy_poise has four finite keys > 0"), saved["enemy_poise"])
 
@@ -337,7 +351,7 @@ def check(corpus, endpoint):
         for r in rows:
             raw = scan.get((r["group"], r["active"]), {}).get("stats", {})
             expected = {k: round(max(0, raw.get(f"{k}BuildupAvg", 0)), 4) for k in STUN_KEYS}
-            soft(all(math.isclose(r["stun_ailment"][k], expected[k], abs_tol=1e-4) for k in STUN_KEYS),
+            soft(all(math.isclose(r["stun_ailment"].get(k, 0), expected[k], abs_tol=1e-4) for k in STUN_KEYS),
                  label(f"row {r['group']}.{r['active']} stun_ailment equals the scan row's PoB *BuildupAvg"),
                  (r["stun_ailment"], expected))
 
@@ -370,7 +384,7 @@ def check(corpus, endpoint):
             data = per_tier[tier]
             block = data["stun_ailment"] if row_pick is None else next(
                 r for r in data["groups"] if (r["group"], r["active"]) == row_pick)["stun_ailment"]
-            return block[k] * data["enemy_poise"][k], data["enemy_poise"][k]
+            return block.get(k, 0) * data["enemy_poise"][k], data["enemy_poise"][k]
 
         # buildup x threshold is hit damage x PoB's scale, so it does not move with the tier's threshold. Rounding of the
         # four-decimal buildup bounds the error at 0.00005 x threshold per side. Uber also takes 70% less damage. (A build
