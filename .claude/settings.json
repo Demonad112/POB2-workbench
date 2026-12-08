@@ -1,1 +1,15 @@
-{"permissions":{"allow":["mcp__Render__list_deploys","mcp__Render__list_logs","mcp__Render__get_service"]}}
+{
+  "permissions": {
+    "allow": [
+      "mcp__Render__list_deploys",
+      "mcp__Render__list_logs",
+      "mcp__Render__get_service",
+      "Bash(docker info *)",
+      "Bash(env)",
+      "Bash(scripts/check.sh)",
+      "Bash(scripts/check.sh fast)",
+      "Bash(scripts/check.sh lint)",
+      "Bash(scripts/dev-docker.sh logs)"
+    ]
+  }
+}

@@ -14,7 +14,8 @@ Run rules: one branch per PR (`claude/<topic>-<suffix>`), draft PR, CI green bef
 - **Levels/insights (Batches 4–5, 13):** `js/levels.js` `CARDS` + `INSIGHTS` cover 7 cards; one PoB2 pin, `5b1fd93`.
 - **Beginner-facing additions (Batches 14–15):** the Go deeper "Why:" line (`whyChanged`) and the Survivability "Fix this first" checklist (`fixFirstHtml` in `js/levels.js`).
 - **WASM op tests (Batch 11):** `tests/e2e/wasm-worker.test.cjs` covers `stat_weights`, `passive_top_nodes`, `test_item`, `suggest_upgrade` on the corpus monk.
-- **`.claude/settings.json`:** allows only the read-only Render calls `list_deploys`, `list_logs`, `get_service`. Add no wildcards.
+- **`.claude/settings.json`:** allows the read-only Render calls `list_deploys`, `list_logs`, `get_service`, plus `docker info *`, `env`, and exact `scripts/check.sh` / `fast` / `lint` and `scripts/dev-docker.sh logs`. Add no interpreter or script wildcards.
+- **Dev tooling (#56, #57):** `scripts/check.sh`, `scripts/dev-docker.sh`, shellcheck in CI's `unit` job, `CLAUDE.md` commands/gotchas/resources, README Development section.
 
 ## Open items (ask the owner which is next)
 0. **poe2brain adoption plan** (accepted 2026-12-06): `docs/plans/poe2brain-adoption-plan.md`, 7 items, best first. Start with item 1, the real-build corpus in CI.
@@ -27,14 +28,11 @@ Run rules: one branch per PR (`claude/<topic>-<suffix>`), draft PR, CI green bef
 - `docs/prompts/lua-engine-possibilities.md`: three phases (understand PoB2 and the engine, understand a character and the game, then what the setup is best used for).
 - `docs/prompts/encounter-presets.md`: brainstorm one-click encounter presets from the hybrid feature and the pinned PoB2 source.
 
-## Local environment tricks (cloud sandbox)
-Only needed for worker work. Commit none of this.
-- Start Docker: `nohup dockerd > <scratch>/dockerd.log 2>&1 &`.
-- Container `git fetch` and plain-http apt fail behind the sandbox proxy. Build from a scratch copy of `worker/`:
-  - clone PoB2 on the host (`git init`, `git fetch --depth 1 origin 5b1fd93cb70fa032c8ad8643bf7cd9b8d55d55c1`, checkout, write `.pob2_commit` = `git rev-parse HEAD`, delete `.git`) into `pob2src/`;
-  - replace the builder stage's `git fetch` RUN with `COPY pob2src ${POB2_DIR}` and drop `git` from apt;
-  - copy `/root/.ccr/ca-bundle.crt` into the context, switch `debian.sources` to https and set `Acquire::https::CAInfo` and `Acquire::https::Proxy` (the proxy port changes per session; pass it as a build arg);
-  - `docker build --network host -t pob2-live-worker .`.
+## Local environment (cloud sandbox)
+Use the personal cloud environment **`POB2-workbench`** (unrestricted network; env vars `PLAYWRIGHT_VERSION`, `ALLOWED_ORIGIN`, `CALC_TIMEOUT`, `PYTHONUNBUFFERED`, `PYTHONDONTWRITEBYTECODE`; no setup script: Python, Node 22, Playwright 1.63.0 + Chromium are in the base image).
+- Fast checks: `scripts/check.sh` (CI `unit`: worker + JS unit tests, shellcheck, JS syntax). E2E: `scripts/check.sh e2e` (~6 min).
+- Worker: `scripts/dev-docker.sh` (`up build run smoke test`, ~2 min cold); `scripts/dev-docker.sh integration` for the corpus checks. It starts `dockerd`, falls back to `mirror.gcr.io` on Docker Hub 429s, and builds from a temp copy of `worker/` that trusts `/root/.ccr/ca-bundle.crt` in the builder stage (git and apt then work through the proxy unchanged). Never commit that CA workaround into `worker/Dockerfile`: any `worker/**` change redeploys Render.
+- The platform's Stop hook asks to commit on every stop; it can't be disabled from a chat. Commit only when the owner says so.
 - Timing: `docker run --cpus=0.1 --memory=512m -p 18080:8080`, poll `/health` until `warmup.state` is `ok`, then POST `/api/calc` with `{"xml": ...}`.
 - Run long commands (docker, e2e) in the background.
 - Render MCP: read-only (`list_deploys`, `list_logs` with text `*warmup*`, `get_service`). Don't change service settings from a chat. Call `submit_feedback` once per task that uses Render tools (it can answer "limit reached": don't retry).

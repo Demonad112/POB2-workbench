@@ -14,7 +14,7 @@ Single-context: one `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/age
 
 ## Commands
 
-- Fast checks (CI `unit` job, ~10s): `scripts/check.sh` — worker `test_server_unit`, `node --test tests/unit/*.test.cjs`, `node --check js/*.js`.
+- Fast checks (CI `unit` job, ~10s): `scripts/check.sh` — worker `test_server_unit`, `node --test tests/unit/*.test.cjs`, `shellcheck scripts/*.sh`, `node --check js/*.js`.
 - WASM e2e (CI `wasm-e2e`, ~6 min): `scripts/check.sh e2e` — Playwright 1.63.0 + Chromium; loads pako from cdn.jsdelivr.net; the Render worker is mocked.
 - Native worker (CI `docker` job): `scripts/dev-docker.sh` (= `up build run smoke test`, ~2–3 min cold). Steps: `up | build | run | smoke | test | integration | logs | stop`. `integration` runs `test_autoconfig`, then `worker/test_workbench.py` and `worker/test_stun_invariants.py` on `tests/fixtures/{corpus,real-builds,pobr}` against `:8080`.
 - Refresh the WASM data pack after a PoB2 patch: see README ("Refreshing the PoB2 Data Pack"). A full WASM rebuild needs Emscripten, which cloud sessions don't have.

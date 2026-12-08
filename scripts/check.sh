@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Run CI's checks locally. Usage: scripts/check.sh [fast|e2e|all]   (default: fast)
-#   fast  the CI "unit" job: worker unit tests, JS unit tests, JS syntax check (~10s)
+# Run CI's checks locally. Usage: scripts/check.sh [fast|lint|e2e|all]   (default: fast)
+#   fast  the CI "unit" job: worker unit tests, JS unit tests, shell lint, JS syntax check (~10s)
+#   lint  shellcheck scripts/*.sh (skipped with a note if shellcheck isn't installed)
 #   e2e   the CI "wasm-e2e" job: Playwright + Chromium against the in-browser WASM engine (~6 min)
 #   all   fast, then e2e
 # The native-worker (docker) job lives in scripts/dev-docker.sh.
@@ -14,8 +15,18 @@ fast() {
   (cd worker && python3 -m unittest test_server_unit)
   echo "==> JS unit tests"
   node --test tests/unit/*.test.cjs
+  lint
   echo "==> JS syntax check"
   for f in js/*.js; do node --check "$f"; done
+}
+
+lint() {
+  if command -v shellcheck >/dev/null 2>&1; then
+    echo "==> Shell lint"
+    shellcheck scripts/*.sh
+  else
+    echo "==> Shell lint skipped: shellcheck not installed (CI runs it)"
+  fi
 }
 
 e2e() {
@@ -30,7 +41,8 @@ e2e() {
 
 case "${1:-fast}" in
   fast) fast ;;
+  lint) lint ;;
   e2e) e2e ;;
   all) fast; e2e ;;
-  *) echo "Usage: $0 [fast|e2e|all]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [fast|lint|e2e|all]" >&2; exit 2 ;;
 esac
