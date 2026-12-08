@@ -58,6 +58,19 @@ python3 scripts/package_pob2_data.py /tmp/pob2 wasm/
 
 Commit the updated `wasm/pob2-data.tar.gz` and `wasm/pob2-data-manifest.json` and push to `main`. The version hash in `pob2-data-manifest.json` automatically invalidates old browser caches for returning visitors.
 
+## Development
+
+Run what CI runs, locally:
+
+```bash
+scripts/check.sh            # unit job: worker + JS unit tests, shell lint, JS syntax (~10s)
+scripts/check.sh e2e        # wasm-e2e job: Playwright + Chromium against the WASM engine (~6 min)
+scripts/dev-docker.sh       # docker job: build the native worker, run it on :8080, smoke + in-image tests
+scripts/dev-docker.sh integration   # Workbench and stun-invariant checks on every fixture corpus
+```
+
+`scripts/dev-docker.sh` also works in Claude Code cloud sessions (it starts `dockerd`, falls back to `mirror.gcr.io` on Docker Hub 429s, and trusts the session's proxy CA). See `CLAUDE.md` for details.
+
 ## GitHub Pages Deployment
 
 Automatic deployment is configured in `.github/workflows/pages.yml` on every push to `main`:

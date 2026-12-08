@@ -33,11 +33,15 @@ if [ ! -f "$LUA_DIR/src/lapi.c" ]; then
 fi
 
 echo "==> Compiling Lua $LUA_VER + PoB2 C bridge to WebAssembly..."
-LUA_C_FILES=$(ls "$LUA_DIR/src"/*.c | grep -vE '/(lua|luac)\.c$')
+# Every Lua core/lib source except the standalone interpreter and compiler mains.
+LUA_C_FILES=()
+for f in "$LUA_DIR/src"/*.c; do
+  case "${f##*/}" in lua.c|luac.c) ;; *) LUA_C_FILES+=("$f") ;; esac
+done
 emcc -O2 \
   -DLUA_COMPAT_ALL \
   -I"$LUA_DIR/src" \
-  $LUA_C_FILES \
+  "${LUA_C_FILES[@]}" \
   "$REPO_ROOT/scripts/pob2_wasm_bridge.c" \
   -sUSE_ZLIB=1 \
   -sMODULARIZE=1 \

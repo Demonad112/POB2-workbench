@@ -27,6 +27,8 @@ jobs:
         run: python3 -m unittest -v test_server_unit
       - name: JS unit tests
         run: node --test tests/unit/*.test.cjs
+      - name: Shell lint
+        run: shellcheck scripts/*.sh
       - name: JS syntax check
         run: |
           for f in js/*.js; do
