@@ -1,6 +1,6 @@
 # Plan: adopt poe2brain's patterns (clean-room) into the Workbench engine
 
-Status: plan accepted by the owner on 2026-12-06. It was written in a planning session that changed no engine code.
+Status: plan accepted by the owner on 2026-12-06. **Items 1–4 done** (#51, #54, #55, roadmap batch R1); items 5–7 are ranked in `docs/plans/roadmap.md` (R4, R5, R9).
 
 ## For the builder session (read first)
 1. Read, in order:
@@ -58,20 +58,20 @@ Status: plan accepted by the owner on 2026-12-06. It was written in a planning s
 
 ## Items, best first (one PR each; ask the owner before starting each next item)
 
-### 1. Real-build corpus in CI (biggest payoff for the general-engine rule)
+### 1. Real-build corpus in CI — done (#51) (biggest payoff for the general-engine rule)
 - `.github/workflows/ci.yml`: also run `test_workbench.py tests/fixtures/real-builds` and `test_stun_invariants.py` over the same folder.
 - Fix any invariant that only held on the monk corpus.
 - Add 6–10 builds from `ackness/pobr` covering archetypes we lack (DoT, block or shield, a crossbow, totem or companion), under `tests/fixtures/pobr/`, with its `LICENSE` and the source URL plus fetch date for each file.
 - Replace `js/sample-build.js` with B5 (Spark: real nodes, real bases) and re-record `tests/fixtures/go-deeper/*.json`.
 - **Done when:** CI green on corpus + real-builds + pobr, and the "conditional invariant ran on ≥1 fixture" guard (:363) passes on the wider set.
 
-### 2. Forecast = actual oracles
+### 2. Forecast = actual oracles — done (#54)
 - `worker/test_workbench.py` and `tests/e2e/wasm-worker.test.cjs`: for every ranked suggestion, apply the #1 result and assert the measured delta equals the forecast (rel 1e-4). This covers support swap, gear compare, `passive_top_nodes`, `test_item` and `suggest_upgrade`.
 - Add a read-only check: stats are identical before and after each ranking op.
 - Add a round trip: `saveBuild` code → fresh load gives identical stats.
 - **Done when:** these run on every corpus build. This turns "ranked" into "proven".
 
-### 3. Import integrity warnings
+### 3. Import integrity warnings — done (#55)
 - Lua, shared by `headless_calc.lua`, `workbench.lua` and the WASM worker: after load, compare the XML `<Spec nodes>` count with `build.spec.allocNodes`, and the XML items with the resolved `itemsTab.slots`.
 - Emit `import_warnings[]` codes:
   - `nodes_dropped` (only when loaded < raw; above raw is benign);
@@ -84,7 +84,7 @@ Status: plan accepted by the owner on 2026-12-06. It was written in a planning s
   - invariant: no `nodes_dropped` on any real build;
   - negative case: a synthetic copy with a fake node ID and a fake base must warn.
 
-### 4. Support ranker baseline and utility label (WASM)
+### 4. Support ranker baseline and utility label (WASM) — done (roadmap batch R1)
 - Swap in place instead of appending: per current support, measure DPS with the slot emptied.
 - Candidate score = DPS with the candidate in that slot vs the emptied slot.
 - Mark the weakest support.

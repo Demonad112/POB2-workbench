@@ -1,4 +1,4 @@
-# Handoff: next (after A and B)
+# Handoff: next (after roadmap batch R1)
 
 Paste this into a new chat. `docs/plans/render-plan.md` (Batches 9–13, continuing `outline.md` §9) is complete. **Owner decisions (2026-12-05):** the Lua engine stays on Render's free plan; run only what CI runs, except the two items the owner reinstated (the warmup measurement and the WASM op tests, both done). Put the effort into features that are available and accurate. **Don't start an open item unasked: ask the owner which one is next.**
 
@@ -17,12 +17,13 @@ Run rules: one branch per PR (`claude/<topic>-<suffix>`), draft PR, CI green bef
 - **`.claude/settings.json`:** allows the read-only Render calls `list_deploys`, `list_logs`, `get_service`, plus `docker info *`, `env`, and exact `scripts/check.sh` / `fast` / `lint` and `scripts/dev-docker.sh logs`. Add no interpreter or script wildcards.
 - **Dev tooling (#56, #57):** `scripts/check.sh`, `scripts/dev-docker.sh`, shellcheck in CI's `unit` job, `CLAUDE.md` commands/gotchas/resources, README Development section.
 
-## Open items (ask the owner which is next)
-0. **poe2brain adoption plan** (accepted 2026-12-06): `docs/plans/poe2brain-adoption-plan.md`, 7 items, best first. Start with item 1, the real-build corpus in CI.
-1. **Fire-build fixture** (Batch 12 done-when): not committed; the recipe (Fireball swapped into the corpus monk) is in `scenario-presets.md`.
-2. **Arbiter and T10/T16 bundles:** parked until every number has a cited source.
-3. **PR #25 (Railway):** the owner's decision; it conflicts with the Render decision.
-- Watch: intermittent LuaJIT segfault (exit −11) in `test_workbench` verify: seen once (PR #26). One CI re-run is allowed.
+## Open items
+The ranked backlog lives in **`docs/plans/roadmap.md`** (state on `main` + R1–R9, best first). Owner direction (2026-12-09): rank by user benefit and calculation accuracy; speed and test-only work rank lower; PoE2's free release is Dec 11.
+- **Next: batch R2, honest labels** (XS). Boss-tier copy in `js/go-deeper.js` / `docs/plans/scenario-presets.md` beginner copy says a boss tier also halves curse and exposure effect on you and turns on rare/unique conditions (`ConfigOptions.lua:2018-2020` at `5b1fd93`); Boss Matrix (`js/pob2-boss-matrix.js`) thresholds get a visible "heuristic, no PoB source" label. One unit test for the copy; no `worker/` change.
+- **Then: R3, spell-block research** (memo + recommendation only; a pin bump is the owner's call and touches both pin locations, see `CLAUDE.md`).
+- **Support ranker (R1, done):** WASM picks replace the weakest current support; response carries `mode`, `replaces`, `support_impacts`. The Lua ranking check swaps out the same support. PoB2 has no socket-count model, so there is no "add to a free socket" view while a support is socketed.
+- Watch: intermittent LuaJIT segfault (exit −11) in `test_workbench` verify and an occasional docker 504; one CI re-run is allowed.
+- Owner calls: PR #25 (Railway), PR #48 (docs-only, merge or close), Arbiter/T10/T16 bundles (parked until every number has a cited source).
 
 ## Prompts for a new chat
 - `docs/prompts/lua-engine-possibilities.md`: three phases (understand PoB2 and the engine, understand a character and the game, then what the setup is best used for).

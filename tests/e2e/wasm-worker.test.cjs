@@ -196,7 +196,8 @@ test('support ranker maps XML group numbers onto live socket groups', { timeout:
         // 0 = the build's main group; the shifted copy points mainSocketGroup at XML group 12.
         const xmlText = idx === 0 ? shifted.replace('mainSocketGroup="11"', 'mainSocketGroup="12"') : shifted;
         const sr = await E.runSupportRanker(xmlText, { socketGroup: idx });
-        out[idx] = { skill: sr.skill, group: sr.socket_group, ranked: sr.compatible_count };
+        out[idx] = { skill: sr.skill, group: sr.socket_group, ranked: sr.compatible_count, mode: sr.mode, replaces: sr.replaces,
+          impacts: sr.support_impacts, picks: (sr.top_supports || []).map((p) => p.dps_delta_pct) };
       } catch (err) {
         out[idx] = { error: err.message };
       }
@@ -210,6 +211,15 @@ test('support ranker maps XML group numbers onto live socket groups', { timeout:
   assert.ok(res[12].ranked > 0, 'expected compatible supports to rank');
   // The main group is reported by its XML number too, not its live socketGroupList index.
   assert.deepEqual([res[0].skill, res[0].group], ['Spark', 12], `main group: ${JSON.stringify(res[0])}`);
+  // Legal swap: Spark has supports, so picks replace the single weakest one (the largest DPS change when its slot is
+  // emptied), and every listed pick is a net gain over the current build.
+  const sp = res[12];
+  assert.equal(sp.mode, 'replace', JSON.stringify(sp));
+  const weak = sp.impacts.filter((i) => i.is_weakest);
+  assert.equal(weak.length, 1, `exactly one weakest support: ${JSON.stringify(sp.impacts)}`);
+  assert.equal(weak[0].name, sp.replaces);
+  assert.equal(weak[0].remove_dps_pct, Math.max(...sp.impacts.map((i) => i.remove_dps_pct)));
+  sp.picks.forEach((pct) => assert.ok(pct > 0, `picks are net gains: ${JSON.stringify(sp.picks)}`));
 });
 
 test('a What-If that throws after applying customMods leaves the loaded build intact', { timeout: CALC_TIMEOUT_MS * 2 }, async () => {
@@ -803,6 +813,18 @@ const PAGE_HELPERS = `({
     skill.appendChild(el);
     return this.serialize(doc);
   },
+  replaceSupport(xml, xmlGroup, oldName, gem) {
+    const doc = this.parse(xml);
+    const skill = this.activeSkills(doc)[xmlGroup - 1];
+    const want = String(oldName).toLowerCase();
+    const olds = [...skill.querySelectorAll(':scope > Gem')]
+      .filter((g) => g.getAttribute('enabled') !== 'false' && String(g.getAttribute('nameSpec')).toLowerCase() === want);
+    if (!olds.length) throw new Error('replaceSupport: no enabled gem named ' + oldName);
+    const el = doc.createElement('Gem');
+    for (const [k, v] of Object.entries({ skillId: gem.skill_id, level: gem.level, quality: 0, enabled: 'true', count: 1 })) el.setAttribute(k, String(v));
+    skill.replaceChild(el, olds[olds.length - 1]);
+    return this.serialize(doc);
+  },
   allocate(xml, ids) {
     const doc = this.parse(xml);
     const tree = doc.querySelector('Tree');
@@ -844,8 +866,11 @@ for (const build of CORPUS) {
       const sr = await E.runSupportRanker(xml);
       const top = sr.top_supports[0];
       if (top) {
-        rows.push({ what: `#1 support ${top.name}`, forecast: top.combined_dps_new,
-          actual: (await H.measure(E, H.addSupport(xml, sr.socket_group, top))).dps });
+        const applied = sr.mode === 'replace'
+          ? H.replaceSupport(xml, sr.socket_group, sr.replaces, top)
+          : H.addSupport(xml, sr.socket_group, top);
+        rows.push({ what: `#1 support ${top.name}${sr.mode === 'replace' ? ` replacing ${sr.replaces}` : ''}`, forecast: top.combined_dps_new,
+          actual: (await H.measure(E, applied)).dps });
       }
       const pt = await E.runPassiveTopNodes(xml);
       for (const [list, key] of [[pt.top_dps, 'dps'], [pt.top_ehp, 'ehp']]) {
