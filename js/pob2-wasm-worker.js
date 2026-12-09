@@ -943,6 +943,32 @@ function __pob2_support_prepare(reloadXml, sgIdx)
   local baseTotal = __pob2_num(baseOut.TotalDPS)
   local baseMana = __pob2_num(baseOut.ManaCost)
 
+  -- Legal-swap baseline: empty each enabled support's slot in turn and measure DPS without it. Candidates are then
+  -- scored in the slot of the weakest one (the support whose removal costs the least DPS), not as an extra socket.
+  -- A support whose removal raises DPS is a utility pick (Fork, Pierce...) that single-target DPS does not value.
+  local swapOverride = (sgIdx == build.mainSocketGroup) and nil or { mainSocketGroup = sgIdx }
+  local swapOpts = { nodeAlloc = true, requirementsItems = true, requirementsGems = true }
+  local impacts = {}
+  local weakIdx, weakPct = nil, nil
+  for i, g in ipairs(sg.gemList or {}) do
+    if g.gemData and g.gemData.grantedEffect and g.gemData.grantedEffect.support and g.enabled ~= false then
+      local prev = g.enabled
+      g.enabled = false
+      local ok, out = pcall(calcFunc, swapOverride, false, swapOpts)
+      g.enabled = prev
+      if ok and out then
+        local without = __pob2_num(out.CombinedDPS or out.TotalDPS)
+        local pct = baseCombined > 0 and ((without - baseCombined) / baseCombined * 100) or 0
+        table.insert(impacts, { idx = i, name = g.gemData.name or g.nameSpec or '', pct = pct })
+        if weakPct == nil or pct >= weakPct then weakIdx, weakPct = i, pct end
+      end
+    end
+  end
+  local replaces = nil
+  for _, imp in ipairs(impacts) do
+    if imp.idx == weakIdx then replaces = imp.name end
+  end
+
   local candidates = {}
   for gemId, gemData in pairs(data.gems or {}) do
     if gemData.grantedEffect and gemData.grantedEffect.support and not existing[gemId] and not existing[(gemData.name or ''):lower()] then
@@ -966,6 +992,9 @@ function __pob2_support_prepare(reloadXml, sgIdx)
     baseMana = baseMana,
     candidates = candidates,
     results = {},
+    weakIdx = weakIdx,
+    replaces = replaces,
+    impacts = impacts,
   }
 
   local curSupJson = {}
@@ -993,7 +1022,9 @@ function __pob2_support_chunk(startIdx, endIdx)
   local st = __pob2_support_state
   if not st then error('Support ranker not prepared') end
   local sg = st.sg
-  local idx = #sg.gemList + 1
+  -- Replace the weakest support (legal swap); with no support socketed, fill an empty socket instead.
+  local idx = st.weakIdx or (#sg.gemList + 1)
+  local saved = st.weakIdx and sg.gemList[idx] or nil
   local fastOpts = { nodeAlloc = true, requirementsItems = true, requirementsGems = true }
   local override = (st.sgIdx == build.mainSocketGroup) and nil or { mainSocketGroup = st.sgIdx }
 
@@ -1014,7 +1045,7 @@ function __pob2_support_chunk(startIdx, endIdx)
       gemData = gemData,
     }
     local ok, out = pcall(st.calcFunc, override, false, fastOpts)
-    sg.gemList[idx] = nil
+    sg.gemList[idx] = saved
     if ok and out then
       local nd = __pob2_num(out.CombinedDPS or out.TotalDPS)
       local nt = __pob2_num(out.TotalDPS)
@@ -1080,10 +1111,19 @@ function __pob2_support_finish()
     table.insert(curSupJson, '"' .. __pob2_json_escape(s) .. '"')
   end
 
+  local impJson = {}
+  for _, imp in ipairs(st.impacts or {}) do
+    table.insert(impJson, string.format('{"name":"%s","remove_dps_pct":%.2f,"is_weakest":%s,"utility":%s}',
+      __pob2_json_escape(imp.name), imp.pct, (imp.idx == st.weakIdx) and 'true' or 'false', (imp.pct > 0.05) and 'true' or 'false'))
+  end
+
   local json = string.format(
-    '{"skill":"%s","socket_group":%s,"show_average":%s,"compatible_count":%d,"upgrade_count":%d,"base_combined_dps":%.2f,"base_total_dps":%.2f,"base_mana_cost":%.1f,"current_supports":[%s],"top_supports":[%s],"standard_supports":[%s]}',
+    '{"skill":"%s","socket_group":%s,"show_average":%s,"compatible_count":%d,"upgrade_count":%d,"base_combined_dps":%.2f,"base_total_dps":%.2f,"base_mana_cost":%.1f,"mode":"%s","replaces":%s,"support_impacts":[%s],"current_supports":[%s],"top_supports":[%s],"standard_supports":[%s]}',
     __pob2_json_escape(st.skillName), tostring(st.xmlIdx or 'null'), st.showAverage and 'true' or 'false', #st.candidates, #st.results,
     st.baseCombined, st.baseTotal, st.baseMana,
+    st.weakIdx and 'replace' or 'add',
+    st.replaces and ('"' .. __pob2_json_escape(st.replaces) .. '"') or 'null',
+    table.concat(impJson, ','),
     table.concat(curSupJson, ','),
     table.concat(allTop, ','),
     table.concat(standardTop, ',')

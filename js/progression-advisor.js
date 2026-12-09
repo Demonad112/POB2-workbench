@@ -379,14 +379,27 @@ Adds 15 to 30 Lightning Damage to Attacks
       ? (data.current_supports || []).filter((nm) => isFinisherOnlySupport(nm))
       : [];
 
+    // Legal-swap baseline: each current support measured with its slot emptied (remove_dps_pct = DPS change without it).
+    const impactByName = new Map((data.support_impacts || []).map((i) => [String(i.name).toLowerCase(), i]));
     const curSups = (data.current_supports || []).length
       ? data.current_supports
           .map((s) => {
             const cls = !finisherSkill && isFinisherOnlySupport(s) ? 'tag-chip tag-danger' : 'tag-chip';
-            return `<span class="${cls}">${escapeHtml(s)}</span>`;
+            const imp = impactByName.get(String(s).toLowerCase());
+            if (!imp) return `<span class="${cls}">${escapeHtml(s)}</span>`;
+            const worth = `${fmtSignedPct(-Number(imp.remove_dps_pct))} DPS`;
+            const tags = [];
+            if (imp.is_weakest) tags.push('<span class="tag-chip tag-warn">weakest</span>');
+            if (imp.utility) tags.push('<span class="tag-chip tag-mode" title="Removing it raises single-target DPS: its value (e.g. more projectiles, pierce, clear) is not measured here">not valued by single-target DPS</span>');
+            return `<span class="${cls}" title="DPS this support adds (measured by emptying its slot)">${escapeHtml(s)} <small class="muted-sub">${worth}</small></span>${tags.length ? ' ' + tags.join(' ') : ''}`;
           })
           .join(' ')
       : '<span class="panel-note">None socketed</span>';
+    const swapNote = data.mode === 'replace' && data.replaces
+      ? `<div class="panel-note" data-support-swap>Each pick below replaces your weakest support, <strong>${escapeHtml(data.replaces)}</strong>, so the gain is the net result of that swap.</div>`
+      : data.mode === 'add'
+        ? '<div class="panel-note" data-support-swap>No support is socketed yet, so each pick is measured in an empty support socket.</div>'
+        : '';
 
     const dpsLabel = data.show_average ? 'Combined DPS (per use)' : 'Combined DPS';
 
@@ -418,7 +431,7 @@ Adds 15 to 30 Lightning Damage to Attacks
               </tr>`;
           })
           .join('')
-      : `<tr><td colspan="5" class="muted-cell">No positive sustained DPS support upgrades found for this skill.</td></tr>`;
+      : `<tr><td colspan="5" class="muted-cell">${data.mode === 'replace' ? `No support beats ${escapeHtml(data.replaces || 'your weakest support')} on sustained DPS for this skill.` : 'No positive sustained DPS support upgrades found for this skill.'}</td></tr>`;
 
     const socketedWarnHtml = badSocketed.length
       ? `<div class="advisor-alert-box"><strong>Sustained-Skill Warning:</strong> <code>${escapeHtml(badSocketed.join(', '))}</code> is currently socketed on a spammed skill (<strong>${escapeHtml(data.skill)}</strong>). Combo/Rage-consuming supports reset on every cast — move them to a one-use payoff skill like Falling Thunder.</div>`
@@ -441,6 +454,7 @@ Adds 15 to 30 Lightning Damage to Attacks
       <div class="advisor-current-sups">
         <span class="panel-note">Currently socketed:</span> ${curSups}
       </div>
+      ${swapNote}
       <div class="table-scroll">
         <table class="data-table">
           <thead>

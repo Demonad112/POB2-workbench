@@ -688,7 +688,9 @@
       if (!group || group.group !== mainGroup) throw new Error('RANK_SCOPE: the Lua check covers the main skill group only.');
       const supports = (group.supports || []).filter((g) => g.enabled);
       if (!supports.length) throw new Error('RANK_SCOPE: this skill has no support for Lua to swap, so it cannot check the ranking.');
-      const replaced = supports[supports.length - 1];
+      // Swap out the same support the WASM table replaced (its weakest), so both engines measure the same swap.
+      const weakest = myData.replaces ? String(myData.replaces).toLowerCase() : '';
+      const replaced = supports.find((g) => weakest && String(g.name).toLowerCase() === weakest) || supports[supports.length - 1];
       const options = await call({ operation: 'support_options', group: group.group, position: replaced.id });
       const byName = new Map((options.candidates || []).map((c) => [String(c.name).toLowerCase(), c.id]));
       const lua = {};
