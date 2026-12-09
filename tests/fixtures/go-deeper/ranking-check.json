@@ -1267,21 +1267,21 @@
      "profiles": {
       "boss": {
        "stats": {
-        "CombinedDPS": 713242.43695127,
+        "CombinedDPS": 796187.84597321,
         "FullDPS": 0
        },
        "delta": {
-        "CombinedDPS": 125277.18003307,
+        "CombinedDPS": 208222.58905502,
         "FullDPS": 0
        }
       },
       "mapping": {
        "stats": {
-        "CombinedDPS": 713242.43695127,
+        "CombinedDPS": 796187.84597321,
         "FullDPS": 0
        },
        "delta": {
-        "CombinedDPS": 125277.18003307,
+        "CombinedDPS": 208222.58905502,
         "FullDPS": 0
        }
       }
@@ -1293,21 +1293,21 @@
      "profiles": {
       "boss": {
        "stats": {
-        "CombinedDPS": 684864.39253135,
+        "CombinedDPS": 764505.94966774,
         "FullDPS": 0
        },
        "delta": {
-        "CombinedDPS": 96899.135613154,
+        "CombinedDPS": 176540.69274954,
         "FullDPS": 0
        }
       },
       "mapping": {
        "stats": {
-        "CombinedDPS": 684864.39253135,
+        "CombinedDPS": 764505.94966774,
         "FullDPS": 0
        },
        "delta": {
-        "CombinedDPS": 96899.135613154,
+        "CombinedDPS": 176540.69274954,
         "FullDPS": 0
        }
       }
@@ -1319,21 +1319,21 @@
      "profiles": {
       "boss": {
        "stats": {
-        "CombinedDPS": 658049.24686,
+        "CombinedDPS": 734485.9044892,
         "FullDPS": 0
        },
        "delta": {
-        "CombinedDPS": 70083.989941803,
+        "CombinedDPS": 146520.647571,
         "FullDPS": 0
        }
       },
       "mapping": {
        "stats": {
-        "CombinedDPS": 658049.24686,
+        "CombinedDPS": 734485.9044892,
         "FullDPS": 0
        },
        "delta": {
-        "CombinedDPS": 70083.989941803,
+        "CombinedDPS": 146520.647571,
         "FullDPS": 0
        }
       }
@@ -1345,21 +1345,21 @@
      "profiles": {
       "boss": {
        "stats": {
-        "CombinedDPS": 652369.55268085,
+        "CombinedDPS": 728230.99747015,
         "FullDPS": 0
        },
        "delta": {
-        "CombinedDPS": 64404.295762652,
+        "CombinedDPS": 140265.74055195,
         "FullDPS": 0
        }
       },
       "mapping": {
        "stats": {
-        "CombinedDPS": 652369.55268085,
+        "CombinedDPS": 728230.99747015,
         "FullDPS": 0
        },
        "delta": {
-        "CombinedDPS": 64404.295762652,
+        "CombinedDPS": 140265.74055195,
         "FullDPS": 0
        }
       }
@@ -1371,21 +1371,21 @@
      "profiles": {
       "boss": {
        "stats": {
-        "CombinedDPS": 632147.51857803,
+        "CombinedDPS": 705636.62692966,
         "FullDPS": 0
        },
        "delta": {
-        "CombinedDPS": 44182.261659837,
+        "CombinedDPS": 117671.37001146,
         "FullDPS": 0
        }
       },
       "mapping": {
        "stats": {
-        "CombinedDPS": 632147.51857803,
+        "CombinedDPS": 705636.62692966,
         "FullDPS": 0
        },
        "delta": {
-        "CombinedDPS": 44182.261659837,
+        "CombinedDPS": 117671.37001146,
         "FullDPS": 0
        }
       }
@@ -7793,31 +7793,31 @@
   {
    "kind": "support",
    "group": 11,
-   "position": 6,
+   "position": 3,
    "id": "Metadata/Items/Gems/SkillGemMinionPactSupportTwo"
   },
   {
    "kind": "support",
    "group": 11,
-   "position": 6,
+   "position": 3,
    "id": "Metadata/Items/Gems/SkillGemMinionPactSupport"
   },
   {
    "kind": "support",
    "group": 11,
-   "position": 6,
+   "position": 3,
    "id": "Metadata/Items/Gems/SkillGemElementalFocusSupport"
   },
   {
    "kind": "support",
    "group": 11,
-   "position": 6,
+   "position": 3,
    "id": "Metadata/Items/Gems/SkillGemBlindsideSupport"
   },
   {
    "kind": "support",
    "group": 11,
-   "position": 6,
+   "position": 3,
    "id": "Metadata/Items/Gems/SkillGemDeliberationSupport"
   }
  ],
