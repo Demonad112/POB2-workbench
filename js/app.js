@@ -792,6 +792,10 @@
     }
     const { fmtNum } = PoB2Optimizer;
 
+    const src = PoB2BossMatrix.THRESHOLD_SOURCE;
+    if (src && $('bossThresholdSourceChip')) $('bossThresholdSourceChip').textContent = src.chip;
+    if (src && $('bossThresholdSourceNote')) $('bossThresholdSourceNote').textContent = src.note;
+
     if ($('bossPresetDesc') && preset) {
       $('bossPresetDesc').textContent = `${preset.label}: ${preset.subtitle}`;
     }
@@ -809,7 +813,7 @@
     vEl.innerHTML = `
       <div>
         <div class="boss-verdict-title">${escapeHtml(verdictTitle)}</div>
-        <div class="boss-verdict-sub">${result.passCount} of ${result.totalCount} damage channels clear threshold${bossStressUnbuffed ? ' (Flasks & Charms OFF stress-test active)' : ''}.</div>
+        <div class="boss-verdict-sub">${result.passCount} of ${result.totalCount} damage channels clear the estimated target${bossStressUnbuffed ? ' (Flasks & Charms OFF stress-test active)' : ''}. Targets are heuristic, not from PoB.</div>
       </div>
       <span class="tag-chip ${badgeCls}">${result.passCount}/${result.totalCount} Safe</span>`;
 

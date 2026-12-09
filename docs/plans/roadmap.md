@@ -17,7 +17,7 @@ and `scenario-presets.md`. Ranked by **user benefit + calculation accuracy**; sp
 | # | Item | Why here | Size | Source |
 |---|---|---|---|---|
 | R1 | ~~**Support ranker = legal swap** (WASM)~~ **Done.** Picks replace the weakest current support (measured by emptying each slot); utility supports flagged. | Most-used advice panel; extra-socket scoring inflated gains ~40–70% and broke on Fork/Pierce builds. | S–M | adoption 4; finding 4 |
-| R2 | **Honest labels.** Boss-tier copy: a tier also halves curse/exposure effect on you and turns on rare/unique conditions (`ConfigOptions.lua:2018-2020`), not only poise. Boss Matrix thresholds labelled "heuristic, no PoB source". | Users read these as facts; cheap trust fix before launch. | XS | findings 5, 6 |
+| R2 | **Honest labels.** Boss-tier copy: a tier also halves the effect of your curses, exposure and slows on the boss (enemy-side `*EffectOnSelf` MORE −50) and turns on rare/unique conditions (`ConfigOptions.lua:2018-2020`), not only poise. Standard boss has plain monster armour/evasion (no "more armour" claim). Boss Matrix thresholds labelled "heuristic, no PoB source". | Users read these as facts; cheap trust fix before launch. | XS | findings 5, 6 |
 | R3 | **Spell-block correctness.** At `5b1fd93`, `SpellBlockChance` sums only BASE spell block (always 0); poe2brain's pin `97b8e1d` adds `BlockChance`. Diff upstream `CalcDefence.lua:1043,1055` between pins, find the commit reason; if it's a game-accuracy fix, propose a pin bump (ADR + `worker/Dockerfile` `POB2_COMMIT` + `wasm/pob2-data-manifest.json` + data pack). | Spell EHP and max hits may be under-reported on every shield build. Pin change is the owner's call. | S research, M bump | finding 3; validation open item 2 |
 | R4 | **Sustained-boss audit** (dewater gap check). Diff AutoConfig Sustained Boss (`autoconfig_engine.lua`) vs the poe2brain strip list; add missing PoB-native keys with `ConfigOptions.lua` citations; per-flag inflation % in the Trace view. No new endpoint or wake. | Fixes inflated "boss DPS". | S–M | adoption 5 |
 | R5 | **Calc provenance** ("why is this number X"). One workbench op returning PoB's `modDB:Tabulate` / `breakdown` rows, riding the In-depth call. Grep the pin first. | Learning value for new players. | M | adoption 6 |
@@ -34,5 +34,5 @@ PR #48 (docs-only poe2brain consolidation: merge or close); W2; the support rank
 | Batch | Items | Status |
 |---|---|---|
 | R1 | Support ranker legal swap + this roadmap + build-log/handoff cleanup | Done (see build-log) |
-| R2 | Honest labels | Next |
-| R3 | Spell-block research (memo + recommendation, no pin change without the owner) | After R2 |
+| R2 | Honest labels | In review |
+| R3 | Spell-block research (memo + recommendation, no pin change without the owner) | Next |

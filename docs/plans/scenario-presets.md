@@ -30,9 +30,9 @@ The existing free "Enemy level" number input stays; when filled it overrides the
 Shown under the select when a preset is chosen (the same text lives in `PRESETS[].copy`).
 - **Build's saved config:** Uses the enemy settings saved in your build, so the numbers match what you see in Path of Building.
 - **Normal monster:** An ordinary map monster. Good for judging how fast you clear and how you hold up in regular maps.
-- **Standard boss:** A regular boss: +30% elemental resistances, more armour and evasion than a monster. Expect less damage dealt than on a normal monster.
-- **Pinnacle boss:** An endgame Guardian or Pinnacle boss: +50% elemental resistances and it hits harder and penetrates. The usual test for "can I beat this fight?".
-- **Uber Pinnacle boss:** The hardest tier: Pinnacle resistances, tougher defences, 70% less damage taken, and the biggest hits. If you survive this, you survive anything.
+- **Standard boss:** A regular boss: 30% elemental resistances and much harder hits than a monster. It counts as a rare and unique enemy, and your curses, exposure and slows on it are half as effective. Expect less damage dealt than on a normal monster.
+- **Pinnacle boss:** An endgame Guardian or Pinnacle boss: 50% elemental resistances, more armour and evasion, and it hits harder and penetrates. Your curses, exposure and slows on it are half as effective. The usual test for "can I beat this fight?".
+- **Uber Pinnacle boss:** The hardest tier: Pinnacle resistances, tougher defences, 70% less damage taken, half-effect curses, exposure and slows, and the biggest hits. If you survive this, you survive anything.
 - **Pinnacle boss, level 85:** A Pinnacle boss at the maximum enemy level (85). It is harder to evade and hits harder than the level the game assumes for your character.
 - **Unresisted enemy:** A Pinnacle boss with its resistances stripped to 0%. Shows how much of your damage the boss's resistances are eating; fire, cold and lightning builds gain the most.
 - **Heavily resistant boss:** A Pinnacle boss pushed to the resistance cap. Shows how well your damage holds up when the target soaks up your element; penetration matters here.
