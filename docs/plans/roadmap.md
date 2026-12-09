@@ -35,5 +35,5 @@ PR #48 (docs-only poe2brain consolidation: merge or close); W2; the support rank
 |---|---|---|
 | R1 | Support ranker legal swap + this roadmap + build-log/handoff cleanup | Done (see build-log) |
 | R2 | Honest labels | Done (#59) |
-| R3 | Spell-block research memo (`spell-block-memo.md`) + pin bump to `97b8e1d` (ADR-0003; owner approved 2026-12-09) | In review |
+| R3 | Spell-block research memo (`spell-block-memo.md`) + pin bump to `97b8e1d` (ADR-0003; owner approved 2026-12-09) | Done ([#60](https://github.com/Demonad112/POB2-workbench/pull/60)) |
 | R4 | Sustained-boss audit | Next |
