@@ -155,6 +155,23 @@ def broken_copy(root):
     return ET.tostring(copy, encoding="unicode"), picked and picked[0]
 
 
+# Sustained-boss audit (roadmap R4): imported settings the boss profile must strip, and what it must strip them to.
+# Pinnacle resistances are PoB's placeholders (ConfigOptions.lua:2071-2074); Endgame penalty is -60 (:113).
+BOSS_STRIP_INPUTS = {"buffOnslaught": ("boolean", "true", False), "resistancePenalty": ("number", "0", -60),
+                     "enemyLightningResist": ("number", "-20", 50)}
+
+
+def with_inputs(root, inputs):
+    """A copy of the build with these <Input>s set in its active ConfigSet (replacing any of the same name)."""
+    copy = ET.fromstring(ET.tostring(root))
+    node = active_config_inputs(copy)
+    for el in [el for el in node.findall("Input") if el.get("name") in inputs]:
+        node.remove(el)
+    for key, (kind, text, _) in inputs.items():
+        ET.SubElement(node, "Input", {"name": key, kind: text})
+    return ET.tostring(copy, encoding="unicode")
+
+
 def check(corpus, endpoint):
     soft = Soft()
     base_url = endpoint.rstrip("/")
@@ -332,6 +349,27 @@ def check(corpus, endpoint):
                        borderline["on_minus_off"]["FullDPS"], abs=0.02, rel=1e-8,
                        label=label(f"forcing {borderline['key']} on moves boss FullDPS by its on_minus_off"))
             soft.applied("on_minus_off", name)
+
+        # Sustained boss (R4): imported Onslaught, an Act 1 penalty and an enemy resist override are stripped in the boss
+        # profile only, and inflation_pct equals the FullDPS you get by putting the imported value back, in % of boss FullDPS.
+        if names.index(name) < 2 and active_config_inputs(root) is not None:
+            inflated = with_inputs(root, BOSS_STRIP_INPUTS)
+            stripped = workbench("review", inflated)
+            by_key = {d["key"]: d for d in stripped["profiles"]["boss"]["decisions"]}
+            for key, (_, text, expected) in BOSS_STRIP_INPUTS.items():
+                decision = by_key.get(key) or {}
+                soft(decision.get("value") == expected, label(f"boss profile strips imported {key}={text} to {expected}"), decision)
+            mapping_keys = {d["key"] for d in stripped["profiles"]["mapping"]["decisions"]}
+            soft(not mapping_keys & set(BOSS_STRIP_INPUTS), label("the mapping profile keeps the imported settings"), mapping_keys)
+            onslaught = by_key.get("buffOnslaught") or {}
+            boss_dps = stripped["profiles"]["boss"]["stats"]["FullDPS"]
+            if finite(onslaught.get("inflation_pct")) and boss_dps > 0:
+                restored = workbench("review", inflated, manual={"boss": {"buffOnslaught": True}})
+                soft.close(onslaught["inflation_pct"],
+                           (restored["profiles"]["boss"]["stats"]["FullDPS"] - boss_dps) / boss_dps * 100, rel=1e-6, abs=1e-6,
+                           label=label("buffOnslaught inflation_pct equals restoring it, in % of boss FullDPS"))
+                soft(onslaught["inflation_pct"] >= 0, label("forcing Onslaught never lowers FullDPS"), onslaught["inflation_pct"])
+            soft.applied("boss_strip", name)
 
         # Supports: a ranked candidate, applied, recalculates to its ranked FullDPS.
         profiles = {pname: value["overlay"] for pname, value in review["profiles"].items()}
@@ -531,7 +569,7 @@ def check(corpus, endpoint):
 
     # A conditional invariant must have had something to check somewhere in the corpus, or it proves nothing.
     for invariant in ("scope", "on_minus_off", "support", "gear", "gear_target", "forecast_equals_actual", "import_negative_item",
-                      "explicit_config", "what_if_hit", "stun_tiers", "poise_table"):
+                      "explicit_config", "what_if_hit", "stun_tiers", "poise_table", "boss_strip"):
         soft(bool(soft.exercised.get(invariant)), f"conditional invariant '{invariant}' ran on at least one fixture",
              soft.exercised)
     print("conditional invariants ran on:", {k: v for k, v in sorted(soft.exercised.items())})

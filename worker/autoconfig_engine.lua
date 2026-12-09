@@ -1358,8 +1358,17 @@ local function planProfile(profile, ev, catalogue, findings, locks, overrides)
     })
   end
 
-  -- 2. Preserve resistancePenalty (campaign act progression)
-  if ev.imported_raw_input.resistancePenalty ~= nil then
+  -- 2. resistancePenalty: Pinnacle profiles are endgame content and use PoB's default, Endgame -60%
+  -- (ConfigOptions.lua:113, defaultIndex 7); the others preserve the imported campaign act (roadmap R4).
+  local importedPenalty = ev.imported_raw_input.resistancePenalty
+  if profile.enemyIsBoss == "Pinnacle" and importedPenalty ~= nil and importedPenalty ~= -60 then
+    record("resistancePenalty", "set-value", -60, {
+      relevance = "relevant",
+      confidence = "high",
+      reason = string.format("Pinnacle bosses are endgame content: Endgame resistance penalty (-60%%) instead of the imported %s%%.", tostring(importedPenalty)),
+      evidence = { evItem("source", "ConfigOptions.lua:113", "Endgame (-60%) is PoB's default penalty"), evItem("restriction", "Profile Scenario", profile.title) },
+    })
+  elseif importedPenalty ~= nil then
     record("resistancePenalty", "already-native", ev.imported_raw_input.resistancePenalty, {
       relevance = "relevant",
       confidence = "high",

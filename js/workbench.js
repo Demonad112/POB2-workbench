@@ -256,6 +256,12 @@
     state.message = 'Combat condition evidence is available in Configuration Review.';
   }
 
+  // Sustained-boss audit (R4): how much the imported value moves this profile's Full DPS, in % of the profile's own.
+  function inflation(pct) {
+    if (!Number.isFinite(pct) || Math.abs(pct) < 0.05) return '';
+    return `<small>Imported value · ${pct > 0 ? '+' : ''}${number.format(pct)}% Full DPS${pct > 0 ? ' (inflated)' : ''}</small>`;
+  }
+
   function renderReview() {
     const data = state.result?.profiles;
     if (!data) {
@@ -274,7 +280,7 @@
         const facts = Array.isArray(finding?.evidence) ? finding.evidence : [];
         const selected = typeof value === 'boolean'
           ? selection('true', 'On', String(value)) + selection('false', 'Off', String(value))
-          : (state.result.enemy_types || []).map((option) => selection(option.val, option.label, value)).join('');
+          : (row.options || state.result.enemy_types || []).map((option) => selection(option.val, option.label, value)).join('');
         return `<tr><th scope="row">${escape(row.label)} <small>${status}</small></th>
           <td>${escape(displaySetting(row.imported) ?? 'Unset')}${row.imported_default ? ' (PoB default)' : ''}</td>
           <td><select aria-label="${escape(labels[name] + ' ' + row.label)}" data-wb-profile="${name}" data-wb-condition="${escape(row.key)}">${selected}</select>
@@ -282,10 +288,12 @@
           <td>${escape(row.reason)}${finding ? `<details><summary>AutoConfig evidence</summary>
             <small>${escape([finding.confidence, finding.reason].filter(Boolean).join(' · '))}</small>${facts.map((fact) => `<small>${escape([fact.role, fact.origin, fact.detail].filter(Boolean).join(' · '))}</small>`).join('')}</details>` : ''}</td>
           <td>${escape(metricChanges(row.diff))}
-          ${row.on_minus_off ? `<small>On vs. off · ${escape(metricChanges(row.on_minus_off))}</small>` : ''}</td></tr>`;
+          ${row.on_minus_off ? `<small>On vs. off · ${escape(metricChanges(row.on_minus_off))}</small>` : ''}
+          ${inflation(row.inflation_pct)}</td></tr>`;
       });
       return `<section class="wb-review-profile"><h3>${labels[name]}</h3>
         <p class="panel-desc">Combined change from Lua baseline · ${escape(metricChanges(scenario.delta))}. Individual effects can interact.</p>
+        ${scenario.custom_mods ? '<p class="panel-desc">The imported build has custom modifiers. They still apply to this profile; PoB has no source for them, so check they hold against this enemy.</p>' : ''}
         ${table(['Setting', 'Imported', 'Profile', 'Reason', 'Measured difference'], rows, labels[name] + ' configuration review')}
       </section>`;
     }).join('');
@@ -791,7 +799,10 @@
       invalidate();
       [...$('wbScope').querySelectorAll('input')].find((input) => input.dataset.wbScope === data.wbScope)?.focus();
     } else if (data.wbCondition) {
-      const value = control.value === 'true' ? true : control.value === 'false' ? false : control.value;
+      // Options a decision lists itself (resistancePenalty, enemy resistances) keep their numeric values.
+      const options = state.result.profiles[data.wbProfile]?.decisions.find((row) => row.key === data.wbCondition)?.options;
+      const listed = options?.find((option) => String(option.val) === control.value);
+      const value = listed ? listed.val : control.value === 'true' ? true : control.value === 'false' ? false : control.value;
       (state.manual[data.wbProfile] ||= {})[data.wbCondition] = value;
       invalidate();
       renderReview();
