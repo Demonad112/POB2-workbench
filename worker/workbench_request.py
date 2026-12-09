@@ -11,7 +11,12 @@ BOOLEAN_OPTIONS = {
     # defaultState/placeholder (ConfigOptions.lua:1708,1852), so ConfigTab.lua:723 makes their default false and
     # workbench.lua configure accepts true and false.
     "conditionEnemyHeavyStunned", "conditionEnemyShocked",
+    # Sustained-boss audit (R4): imported checks the boss profile turns off and a user can turn back on
+    # (ConfigOptions.lua:922,815,821,827; all `check` options, so their PoB default is false).
+    "buffOnslaught", "usePowerCharges", "useFrenzyCharges", "useEnduranceCharges",
 }
+# List options with numeric values: resistancePenalty is Act 1 (0) to Endgame (-60), ConfigOptions.lua:113.
+LIST_OPTIONS = {"resistancePenalty": (0, -10, -20, -30, -40, -50, -60)}
 # Numeric enemy settings the Scenario presets use (docs/plans/scenario-presets.md). PoB's ConfigOptions types:
 # enemyLevel is "count", the resists are "countAllowZero"; autoconfig_engine.validateOverrides re-checks them in Lua.
 NUMERIC_OPTIONS = {
@@ -37,6 +42,8 @@ def overlay(values):
     for key, value in values.items():
         if key == "enemyIsBoss":
             require(value in ("None", "Boss", "Pinnacle", "Uber"), "Unknown enemy type.")
+        elif key in LIST_OPTIONS:
+            require(type(value) is int and value in LIST_OPTIONS[key], f"Invalid value for {key}.")
         elif key in NUMERIC_OPTIONS:
             low, high = NUMERIC_OPTIONS[key]
             require(type(value) in (int, float) and low <= value <= high, f"Invalid value for {key}.")

@@ -178,7 +178,8 @@ local function configure(imported, overlay, trial)
   for key, value in pairs(overlay or {}) do
     local control = config.varControls[key]
     local valid = false
-    if control and control.list and type(value) == "string" then
+    if control and control.list and (type(value) == "string" or type(value) == "number") then
+      -- A list option's own values only (enemyIsBoss strings, resistancePenalty numbers).
       for _, option in ipairs(control.list) do
         if option.val == value then valid = true; break end
       end
@@ -297,12 +298,44 @@ local reviewFields = {
   conditionKilledRecently = "Killed Recently", conditionEnemyOnProfaneGround = "Enemy on Profane Ground",
   conditionUsedSkillRecently = "Used a Skill Recently", conditionAttackedRecently = "Attacked Recently",
   conditionCastSpellRecently = "Cast a Spell Recently", conditionHitRecently = "Hit Recently",
+  buffOnslaught = "Onslaught", usePowerCharges = "Power Charges", useFrenzyCharges = "Frenzy Charges",
+  useEnduranceCharges = "Endurance Charges", conditionEnemyShocked = "Enemy Shocked",
+  resistancePenalty = "Resistance penalty", enemyFireResist = "Enemy Fire resistance",
+  enemyColdResist = "Enemy Cold resistance", enemyLightningResist = "Enemy Lightning resistance",
+  enemyChaosResist = "Enemy Chaos resistance",
 }
+
+-- Sustained-boss audit (roadmap R4, docs/plans/sustained-boss-audit.md): imported settings the boss profile turns off
+-- because a single Pinnacle boss with no adds does not keep them up on its own. Lines cite ConfigOptions.lua at 97b8e1d.
+-- Each is a PoB check whose only effect is the flag it forces; PoB still applies a native source (a buff a skill grants,
+-- a guaranteed Shock) without it. borderline: real builds can sustain it on a boss, so the review asks the user to check.
+local BOSS_STRIPS = {
+  { key = "buffOnslaught", line = 922,
+    reason = "Forces Onslaught on (ConfigOptions.lua:922). PoB still counts Onslaught a skill or item grants." },
+  { key = "usePowerCharges", line = 815, borderline = true,
+    reason = "Counts maximum Power Charges (ConfigOptions.lua:815). Turn it back on if you generate them on hit against one boss." },
+  { key = "useFrenzyCharges", line = 821, borderline = true,
+    reason = "Counts maximum Frenzy Charges (ConfigOptions.lua:821). Turn it back on if you generate them on hit against one boss." },
+  { key = "useEnduranceCharges", line = 827, borderline = true,
+    reason = "Counts maximum Endurance Charges (ConfigOptions.lua:827). Turn it back on if you generate them on hit against one boss." },
+  { key = "conditionEnemyShocked", line = 1852, borderline = true,
+    reason = "Forces a permanent Shock (ConfigOptions.lua:1852). PoB still applies a guaranteed Shock; turn it back on if you keep the boss Shocked." },
+}
+-- Enemy resistances a Pinnacle boss has in PoB (placeholders set by enemyIsBoss, ConfigOptions.lua:2071-2074).
+local ENEMY_RESISTS = { "enemyFireResist", "enemyColdResist", "enemyLightningResist", "enemyChaosResist" }
+
+local function activeCustomMods()
+  local set = build.configTab.configSets[build.configTab.activeConfigSetId]
+  for _, block in ipairs(set and set.customModsList or {}) do
+    if block.enabled ~= false and type(block.text) == "string" and block.text:find("%S") then return true end
+  end
+  return false
+end
 
 local function reviewProfile(imported, base, name, manual)
   local overlay, decisions = object(), {}
   local config = build.configTab
-  local function propose(key, value, reason, borderline)
+  local function propose(key, value, reason, borderline, options)
     if not config.varControls[key] then return end
     local previous = imported[key]
     local explicit = copiedInputs[config.activeConfigSetId] or {}
@@ -314,12 +347,15 @@ local function reviewProfile(imported, base, name, manual)
     decisions[#decisions + 1] = {
       key = key, label = reviewFields[key], imported = scalar(previous), imported_default = defaulted,
       value = effective, suggested = value, reason = reason, borderline = not not borderline,
-      manual = manual ~= nil and manual[key] ~= nil,
+      manual = manual ~= nil and manual[key] ~= nil, options = options,
     }
   end
   local boss = name == "boss"
   propose("enemyIsBoss", boss and "Pinnacle" or "None", boss and "Models a sustained Pinnacle boss fight." or "Models clearing ordinary map enemies.")
   local enemy = configure(imported, overlay)
+  -- PoB's Pinnacle enemy resistances, read before any imported override is reconsidered.
+  local pinnacleResists = {}
+  for _, key in ipairs(ENEMY_RESISTS) do pinnacleResists[key] = tonumber(config.placeholder[key]) end
   if isShown("conditionCritRecently") or imported.conditionCritRecently == true then
     local neutral = copy(overlay)
     neutral.conditionCritRecently = false
@@ -362,6 +398,29 @@ local function reviewProfile(imported, base, name, manual)
   recent("conditionCastSpellRecently", regular and flags.spell, "The selected skill is a self-cast spell.")
   recent("conditionHitRecently", regular and flags.hit and (enemy.HitChance or 0) >= 90,
     "The selected skill can reliably land hits in the recent window.")
+  if boss then
+    for _, strip in ipairs(BOSS_STRIPS) do
+      if imported[strip.key] == true then propose(strip.key, false, strip.reason, strip.borderline) end
+    end
+    -- Pinnacle bosses are endgame content: PoB's default penalty is Endgame (-60%, ConfigOptions.lua:113).
+    local penalty = config.varControls.resistancePenalty
+    if penalty and imported.resistancePenalty ~= nil and imported.resistancePenalty ~= -60 then
+      local options = {}
+      for _, option in ipairs(penalty.list or {}) do options[#options + 1] = { val = option.val, label = option.label } end
+      propose("resistancePenalty", -60,
+        "Pinnacle bosses are endgame content, so this profile uses the Endgame penalty (-60%, ConfigOptions.lua:113).",
+        false, options)
+    end
+    for _, key in ipairs(ENEMY_RESISTS) do
+      local default, value = pinnacleResists[key], imported[key]
+      if default and type(value) == "number" and value ~= default then
+        propose(key, default, string.format(
+          "Uses PoB's Pinnacle boss resistance (%g%%, ConfigOptions.lua:2071-2074) instead of the imported override.", default),
+          false, { { val = default, label = string.format("Pinnacle default (%g%%)", default) },
+                   { val = value, label = string.format("Imported (%g%%)", value) } })
+      end
+    end
+  end
   for key, value in pairs(manual or {}) do
     overlay[key] = value
   end
@@ -384,8 +443,14 @@ local function reviewProfile(imported, base, name, manual)
       alternative[decision.key] = imported[decision.key]
       decision.diff = differences(configure(imported, alternative), out)
     end
+    -- How much the imported value inflates (or deflates) this profile's Full DPS, in % of the profile's own Full DPS.
+    local d, full = decision.diff.FullDPS, out.FullDPS
+    if decision.value ~= decision.imported and type(d) == "number" and type(full) == "number" and full > 0 then
+      decision.inflation_pct = scalar(-d / full * 100)
+    end
   end
   result.decisions = decisions
+  result.custom_mods = activeCustomMods()
   result.overlay = overlay
   result.delta = differences(base, out)
   return result

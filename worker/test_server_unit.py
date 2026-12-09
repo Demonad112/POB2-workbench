@@ -615,6 +615,28 @@ class BurstWindowOverlayTest(unittest.TestCase):
                 with self.assertRaises(ValueError, msg=(key, bad)):
                     workbench_request.validate({"xml": SAMPLE_XML, "operation": "scan", "overlay": {key: bad}})
 
+
+class SustainedBossOverlayTest(unittest.TestCase):
+    """R4: the boss profile's strip decisions round-trip through review (manual) and compare (profiles)."""
+
+    def test_strip_checks_accept_only_booleans(self):
+        for key in ("buffOnslaught", "usePowerCharges", "useFrenzyCharges", "useEnduranceCharges"):
+            for value in (True, False):
+                req = {"xml": SAMPLE_XML, "operation": "review", "manual": {"boss": {key: value}}}
+                self.assertEqual(workbench_request.validate(req)["manual"], {"boss": {key: value}})
+            for bad in ("true", 1, None):
+                with self.assertRaises(ValueError, msg=(key, bad)):
+                    workbench_request.validate({"xml": SAMPLE_XML, "operation": "scan", "overlay": {key: bad}})
+
+    def test_resistance_penalty_accepts_only_pob_list_values(self):
+        for value in (0, -10, -20, -30, -40, -50, -60):
+            req = {"xml": SAMPLE_XML, "operation": "scan", "overlay": {"resistancePenalty": value}}
+            self.assertEqual(workbench_request.validate(req)["overlay"], {"resistancePenalty": value})
+        for bad in (-5, -70, 10, "-60", -60.5, True, None):
+            with self.assertRaises(ValueError, msg=bad):
+                workbench_request.validate({"xml": SAMPLE_XML, "operation": "scan", "overlay": {"resistancePenalty": bad}})
+
+
 if __name__ == "__main__":
     unittest.main()
 
