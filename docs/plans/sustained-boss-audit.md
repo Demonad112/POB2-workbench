@@ -46,7 +46,7 @@ So AutoConfig already drops any imported key it doesn't decide (Onslaught, enemy
   findings already model it; a Workbench strip would be guesswork.
 
 ## Tests
-- `worker/test_workbench.py` (`boss_strip`, first two fixtures per corpus): a copy with Onslaught on, Act 1 penalty and
+- `worker/test_workbench.py` (`boss_strip`, first two fixtures it reaches per corpus): a copy with Onslaught on, Act 1 penalty and
   enemy Lightning −20 → the boss profile strips each to `false`/−60/50, the mapping profile keeps them, and Onslaught's
   `inflation_pct` equals restoring it by manual override, in % of boss Full DPS.
 - `worker/test_server_unit.py` `SustainedBossOverlayTest`: the new booleans and `resistancePenalty` list values validate.

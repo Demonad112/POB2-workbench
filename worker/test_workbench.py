@@ -352,7 +352,7 @@ def check(corpus, endpoint):
 
         # Sustained boss (R4): imported Onslaught, an Act 1 penalty and an enemy resist override are stripped in the boss
         # profile only, and inflation_pct equals the FullDPS you get by putting the imported value back, in % of boss FullDPS.
-        if names.index(name) < 2 and active_config_inputs(root) is not None:
+        if len(soft.exercised.get("boss_strip", [])) < 2 and active_config_inputs(root) is not None:
             inflated = with_inputs(root, BOSS_STRIP_INPUTS)
             stripped = workbench("review", inflated)
             by_key = {d["key"]: d for d in stripped["profiles"]["boss"]["decisions"]}
