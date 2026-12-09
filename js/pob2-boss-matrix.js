@@ -9,6 +9,13 @@
 (function (global) {
   'use strict';
 
+  // Honest label (roadmap R2): no threshold below comes from PoB. PoB2 at pin 5b1fd93 has no per-boss hit sizes
+  // (Data/Bosses.lua carries only armour/evasion multipliers), so every target is a hand-picked estimate.
+  const THRESHOLD_SOURCE = {
+    chip: 'Heuristic, no PoB source',
+    note: 'These hit targets are estimates, not Path of Building numbers: PoB2 has no data on how hard each boss hits. Your max hit values are real; edit the targets to match the fight you are checking.',
+  };
+
   const BOSS_PRESETS = {
     t15: {
       id: 't15',
@@ -253,6 +260,7 @@
   global.PoB2BossMatrix = {
     BOSS_PRESETS,
     CHANNELS,
+    THRESHOLD_SOURCE,
     analyzeFlasksAndCharms,
     evaluateBossReadiness,
     getShieldEmblemSvg,
