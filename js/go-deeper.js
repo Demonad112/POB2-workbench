@@ -1,13 +1,13 @@
 /* Go deeper (outline §4, D15/D22): per-card opt-in Lua run for the EHP and skill DPS cards.
    Quick = in-browser WASM calc; In-depth = the native Lua worker's /api/calc under the chosen Scenario
-   (Scenario presets of PoB-native config overrides, validated by autoconfig_engine.lua). Both use PoB2 rev 5b1fd93.
+   (Scenario presets of PoB-native config overrides, validated by autoconfig_engine.lua). Both use PoB2 rev 97b8e1d.
    Batch 6 (D13): the ranking check re-runs WASM's top support picks in the workbench `compare` op and explains, in
    plain words, where Lua agrees or reorders them; the autoconfig plan (Lua-only) is offered as Go deeper on the
    Configuration Review card. Every Lua call shares the same wake/retry pattern inside the ~90 s budget. */
 (function (global) {
   'use strict';
 
-  const DEFAULT_REV = '5b1fd93';
+  const DEFAULT_REV = '97b8e1d';
   const PARITY_PCT = 0.1; // "Confirmed within 0.1%"
   const VERSION_DIFF_PCT = 1; // saved XML stats vs computed: beyond rounding noise
   const BOSS_LABELS = { None: 'a normal monster', Boss: 'a standard boss', Pinnacle: 'a Pinnacle boss', Uber: 'an Uber Pinnacle boss' };
@@ -535,7 +535,7 @@
     root.querySelector('[data-gd-result]').hidden = false;
     root.querySelector('[data-gd-quick]').textContent = fmt(q);
     root.querySelector('[data-gd-quick-label]').textContent = `WASM · ${rev}`;
-    // Version banner: the stats PoB saved in the XML disagree with what rev 5b1fd93 computes.
+    // Version banner: the stats PoB saved in the XML disagree with what the pinned rev computes.
     const saved = num(build && build.stats && build.stats[card.xmlKey]);
     const p = saved > 0 && q !== null ? pct(saved, q) : null;
     const banner = root.querySelector('[data-gd-banner]');

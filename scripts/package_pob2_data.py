@@ -163,6 +163,7 @@ def main():
     out_manifest = os.path.join(OUT_DIR, "pob2-data-manifest.json")
 
     commit = subprocess.check_output(["git", "-C", POB2_ROOT, "rev-parse", "--short", "HEAD"]).decode().strip()
+    commit_full = subprocess.check_output(["git", "-C", POB2_ROOT, "rev-parse", "HEAD"]).decode().strip()
 
     files = []
     for base in ["src", "runtime/lua"]:
@@ -207,6 +208,7 @@ def main():
     manifest = {
         "version": f"pob2-{commit}-{sha}",
         "pob2Commit": commit,
+        "pob2CommitFull": commit_full,  # read by js/pob2-wasm-worker.js (calc.pob2_commit)
         "fileCount": len(files),
         "transpiledFiles": transpiled_count,
         "uncompressedBytes": uncomp_bytes,

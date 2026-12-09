@@ -3,7 +3,7 @@
 
 FROM debian:bookworm-slim AS builder
 
-ARG POB2_COMMIT=5b1fd93cb70fa032c8ad8643bf7cd9b8d55d55c1
+ARG POB2_COMMIT=97b8e1d340ec2a498ac15818885033a1c6370236
 # Flags for `luajit -b`. -g keeps line info so PoB errors still name file:line.
 ARG LUAJIT_BC_FLAGS=-g
 
@@ -46,7 +46,7 @@ RUN find "${POB2_DIR}/src" "${POB2_DIR}/runtime/lua" \
 
 FROM debian:bookworm-slim
 
-ARG POB2_COMMIT=5b1fd93cb70fa032c8ad8643bf7cd9b8d55d55c1
+ARG POB2_COMMIT=97b8e1d340ec2a498ac15818885033a1c6370236
 
 ENV DEBIAN_FRONTEND=noninteractive \
     POB2_DIR=/opt/PathOfBuilding-PoE2 \

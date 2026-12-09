@@ -379,8 +379,8 @@ test('Go deeper click shows the In-depth value, and it matches Lua parity on a f
       assert.match(shown.deep, /\d/, `${card}: no In-depth value: ${JSON.stringify(shown)}`);
       assert.equal(shown.deep, shown.quick, `${card}: ${JSON.stringify(shown)}`);
       assert.equal(shown.line, 'Confirmed within 0.1%.', `${card}: ${JSON.stringify(shown)}`);
-      assert.equal(shown.quickLabel, 'WASM · 5b1fd93');
-      assert.equal(shown.deepLabel, 'Lua · 5b1fd93');
+      assert.equal(shown.quickLabel, 'WASM · 97b8e1d');
+      assert.equal(shown.deepLabel, 'Lua · 97b8e1d');
       assert.equal(shown.status, '', `${card}: progress or error left on the card`);
     }
     assert.deepEqual(bodies.map((b) => b.overrides), [{}, {}], 'saved-config runs send no overrides');
@@ -593,7 +593,7 @@ test('Ranking check explains Lua vs WASM top picks, and the AutoConfig plan runs
     assert.equal(shown.line, fx.expect.line);
     assert.ok(shown.rows.length >= 2 && shown.rows.every((m) => ['same', 'up', 'down', 'untested'].includes(m)), JSON.stringify(shown.rows));
     assert.match(shown.notes, /Compare the order, not the % values/);
-    assert.deepEqual(shown.labels, ['WASM · 5b1fd93', 'Lua · 5b1fd93']);
+    assert.deepEqual(shown.labels, ['WASM · 97b8e1d', 'Lua · 97b8e1d']);
     assert.equal(shown.status, '');
 
     await app.evaluate(() => document.querySelector('.tab-btn[data-tab="workbench"]').click());
@@ -607,7 +607,7 @@ test('Ranking check explains Lua vs WASM top picks, and the AutoConfig plan runs
     }));
     assert.match(plan.line, /^Lua checked \d+ combat settings for 5 situations\./, JSON.stringify(plan));
     assert.equal(plan.rows, 5);
-    assert.equal(plan.label, 'Lua · 5b1fd93');
+    assert.equal(plan.label, 'Lua · 97b8e1d');
   } finally {
     await app.close();
   }

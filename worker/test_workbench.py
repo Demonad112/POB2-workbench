@@ -2,7 +2,7 @@
 """Run the native Workbench integration checks with Disco's public fixture corpus.
 
 Every check is soft: a failure is recorded with its actual value and the run continues, so one drift cannot hide the
-checks after it. The run fails at the end with the full list. The PoB2 pin is 5b1fd93 (ADR-0001).
+checks after it. The run fails at the end with the full list. The PoB2 pin is 97b8e1d (ADR-0001, ADR-0003).
 
 The checks are invariants that hold for any build, run over every `*.code.txt` fixture in the folder given on the command line
 (tests/fixtures/corpus, real-builds or pobr). Forecast = actual (poe2brain adoption item 2): the #1 ranked support and a gear
