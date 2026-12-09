@@ -26,6 +26,6 @@ Bump checklist (batch "R3b", M):
 4. Pin strings: `js/go-deeper.js` `DEFAULT_REV`; e2e labels in `tests/e2e/wasm-worker.test.cjs` (:382-383, :596, :610); re-record `tests/fixtures/go-deeper/{sample-calc,ranking-check}.json` with `record.cjs` against the local worker; `ci.yml:71` step name; source-line comments citing `5b1fd93` can stay (they are still true for those files: `97b8e1d` touches only `CalcDefence.lua`).
 5. Check: `scripts/check.sh`, `scripts/check.sh e2e`, `scripts/dev-docker.sh` + `integration`. Expect diffs only in block-derived stats on the titan builds.
 
-## Open questions for the owner
-1. Bump to `97b8e1d` (recommended) or straight to upstream head `5bd7b0b`?
-2. Is a Render cold redeploy acceptable before the Dec 11 release, or should the bump wait until after?
+## Owner decisions (2026-12-09)
+1. **Bump to `97b8e1d` only.** Block-only diff keeps parity reviewable; upstream head (`5bd7b0b`, PoE2 1.0 crit + skill data) is a separate batch.
+2. **Bump before the Dec 11 free release.** One cold Render boot now leaves two days to catch regressions, instead of redeploying under launch traffic.
