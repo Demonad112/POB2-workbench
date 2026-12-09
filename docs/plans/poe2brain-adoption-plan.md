@@ -1,6 +1,6 @@
 # Plan: adopt poe2brain's patterns (clean-room) into the Workbench engine
 
-Status: plan accepted by the owner on 2026-12-06. **Items 1–4 done** (#51, #54, #55, roadmap batch R1); items 5–7 are ranked in `docs/plans/roadmap.md` (R4, R5, R9).
+Status: plan accepted by the owner on 2026-12-06. **Items 1–5 done** (#51, #54, #55, roadmap batches R1 and R4); items 6–7 are ranked in `docs/plans/roadmap.md` (R5, R9).
 
 ## For the builder session (read first)
 1. Read, in order:
