@@ -1,10 +1,10 @@
 {
- "_note": "Native LuaJIT answers on PoB2 5b1fd93 for js/sample-build.js, recorded from the local worker by tests/fixtures/go-deeper/record.cjs; fields the client does not read are trimmed.",
+ "_note": "Native LuaJIT answers on PoB2 97b8e1d for js/sample-build.js, recorded from the local worker by tests/fixtures/go-deeper/record.cjs; fields the client does not read are trimmed.",
  "responses": {
   "review": {
    "engine": "native-luajit",
    "contract_version": 1,
-   "pob_commit": "5b1fd93cb70fa032c8ad8643bf7cd9b8d55d55c1",
+   "pob_commit": "97b8e1d340ec2a498ac15818885033a1c6370236",
    "pob_version": "0.23.1",
    "baseline": {
     "main_group": 11
@@ -1206,13 +1206,13 @@
    ],
    "pob_version": "0.23.1",
    "engine": "native-luajit",
-   "pob_commit": "5b1fd93cb70fa032c8ad8643bf7cd9b8d55d55c1",
+   "pob_commit": "97b8e1d340ec2a498ac15818885033a1c6370236",
    "contract_version": 1
   },
   "compare": {
    "engine": "native-luajit",
    "contract_version": 1,
-   "pob_commit": "5b1fd93cb70fa032c8ad8643bf7cd9b8d55d55c1",
+   "pob_commit": "97b8e1d340ec2a498ac15818885033a1c6370236",
    "pob_version": "0.23.1",
    "baselines": {
     "boss": {

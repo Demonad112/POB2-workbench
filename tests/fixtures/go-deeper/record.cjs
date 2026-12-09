@@ -1,4 +1,4 @@
-// Re-records tests/fixtures/go-deeper/{sample-calc,ranking-check}.json from a running native worker (PoB2 5b1fd93).
+// Re-records tests/fixtures/go-deeper/{sample-calc,ranking-check}.json from a running native worker (PoB2 97b8e1d).
 // Usage: node tests/fixtures/go-deeper/record.cjs [http://127.0.0.1:8080]
 // Run it after changing js/sample-build.js. It drives the real page (WASM runs for real) with the hosted worker URL
 // forwarded to the local one, records the native answers, and trims fields the client does not read.
@@ -68,7 +68,7 @@ const pick = (o, keys) => Object.fromEntries(keys.filter((k) => k in o).map((k) 
     const r = recorded;
     const stat = (o) => pick(o, ['CombinedDPS', 'FullDPS']);
     const fx = {
-      _note: 'Native LuaJIT answers on PoB2 5b1fd93 for js/sample-build.js, recorded from the local worker by tests/fixtures/go-deeper/record.cjs; fields the client does not read are trimmed.',
+      _note: 'Native LuaJIT answers on PoB2 97b8e1d for js/sample-build.js, recorded from the local worker by tests/fixtures/go-deeper/record.cjs; fields the client does not read are trimmed.',
       responses: {
         review: {
           ...pick(r.review, ['engine', 'contract_version', 'pob_commit', 'pob_version']),

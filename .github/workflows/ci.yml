@@ -68,7 +68,7 @@ jobs:
         run: docker run --rm -e POB2_FAULT_INJECTION=1 -e CALC_TIMEOUT=300 -v "$PWD":/repo:ro -w /repo/worker pob2-live-worker python3 -m unittest -v test_lua_restore test_group_index
       - name: AutoConfig integration tests (in-repo fixture, PoB2 tree in the image)
         run: docker run --rm -e CALC_TIMEOUT=300 -v "$PWD":/repo:ro -w /repo/worker pob2-live-worker python3 -m unittest -v test_autoconfig
-      - name: Workbench integration checks, corpus (5b1fd93 baselines, soft checks)
+      - name: Workbench integration checks, corpus (97b8e1d baselines, soft checks)
         run: python3 worker/test_workbench.py tests/fixtures/corpus --endpoint http://127.0.0.1:8080
       - name: Workbench integration checks, real builds B1-B6
         run: python3 worker/test_workbench.py tests/fixtures/real-builds --endpoint http://127.0.0.1:8080
