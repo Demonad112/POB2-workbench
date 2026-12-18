@@ -3,7 +3,9 @@
 
 FROM debian:bookworm-slim AS builder
 
-ARG POB2_COMMIT=97b8e1d340ec2a498ac15818885033a1c6370236
+ARG POB2_COMMIT=01b8050f86f9bb5ec4680b0e27106b343ed95b48
+# PoB2 #2725 shipped the 1.0 tree in the 0_5 folder; restore v0.25.0 0_5 tree for legacy 0.5 builds.
+ARG POB2_LEGACY_05_COMMIT=9a094f80853e72e5ca4a71530363dd5ea478dcb0
 # Flags for `luajit -b`. -g keeps line info so PoB errors still name file:line.
 ARG LUAJIT_BC_FLAGS=-g
 
@@ -25,6 +27,14 @@ RUN mkdir -p "${POB2_DIR}" && \
     git fetch --depth 1 origin "${POB2_COMMIT}" && \
     git checkout -q FETCH_HEAD && \
     git rev-parse HEAD > "${POB2_DIR}/.pob2_commit" && \
+    if grep -qF 'Master at Arms' src/TreeData/0_5/tree.lua && ! grep -qF 'Gore Spike' src/TreeData/0_5/tree.lua; then \
+      git fetch --depth 1 origin "${POB2_LEGACY_05_COMMIT}" && \
+      git checkout "${POB2_LEGACY_05_COMMIT}" -- src/TreeData/0_5/tree.lua src/TreeData/0_5/tree.json && \
+      printf '%s\n' \
+        '90b866d0f76aff2c215da0384eb8c46f7cc2fd37c3663fea1e8b161c167a2a35  src/TreeData/0_5/tree.json' \
+        '59d7176895454322b0e3f8f7616425a09f787f1eb7da8e885c6cb0063165d89a  src/TreeData/0_5/tree.lua' \
+        | sha256sum -c -; \
+    fi && \
     rm -rf "${POB2_DIR}/.git"
 
 COPY transpile_pob2.py /build/transpile_pob2.py
@@ -46,7 +56,7 @@ RUN find "${POB2_DIR}/src" "${POB2_DIR}/runtime/lua" \
 
 FROM debian:bookworm-slim
 
-ARG POB2_COMMIT=97b8e1d340ec2a498ac15818885033a1c6370236
+ARG POB2_COMMIT=01b8050f86f9bb5ec4680b0e27106b343ed95b48
 
 ENV DEBIAN_FRONTEND=noninteractive \
     POB2_DIR=/opt/PathOfBuilding-PoE2 \

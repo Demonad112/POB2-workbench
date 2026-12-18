@@ -25,7 +25,7 @@ Single-context: one `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/age
 - Docker Hub often returns 429 here; the script falls back to `mirror.gcr.io/library/debian:bookworm-slim` and tags it `debian:bookworm-slim`.
 - The builder stage's `git fetch` of PoB2 fails TLS through the agent proxy. The script builds from a temp copy of `worker/` that trusts `/root/.ccr/ca-bundle.crt` in the builder stage only, with `--network host` and `https_proxy` only (the proxy returns 405 to plain-HTTP apt). Don't edit `worker/Dockerfile` for this: any `worker/**` change redeploys Render and costs a cold boot.
 - Python here is 3.13; CI uses 3.11.
-- PoB2 pin: `97b8e1d340ec2a498ac15818885033a1c6370236` (worker/Dockerfile `POB2_COMMIT` + `wasm/pob2-data-manifest.json`; ADR-0001 rule, ADR-0003 pin). Change both together.
+- PoB2 pin: `01b8050f86f9bb5ec4680b0e27106b343ed95b48` (worker/Dockerfile `POB2_COMMIT` + `wasm/pob2-data-manifest.json`; ADR-0001 rule, ADR-0004 pin). Change both together.
 
 ## External resources
 
