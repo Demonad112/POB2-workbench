@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Strips PathOfBuilding-PoE2 to headless-required .lua files, transpiles the small
-handful of Pluto-dialect syntax extensions (+=, -=, ..=, ?., ?.[], |a|->b, continue)
+handful of Pluto-dialect syntax extensions (+=, -=, ..=, ?., ?.[], ?.:, |a|->b, continue)
 to standard Lua 5.2, and packages wasm/pob2-data.tar.gz + wasm/pob2-data-manifest.json.
 """
 import os
@@ -21,14 +21,86 @@ OUT_DIR = sys.argv[2] if len(sys.argv) > 2 else "work/POB2-workbench/wasm"
 SKIP_FILES = {"runtime/lua/sha1/lua53_ops.lua"}
 
 
+def _rewrite_safe_paren_method(text: str) -> str:
+    """Rewrite `(expr)?.:method(args)` -> `(function(__pob2_v) return __pob2_v and __pob2_v:method(args) end)(expr)`."""
+    while True:
+        m = re.search(r'\)\?\.:([A-Za-z_]\w*)\(', text)
+        if not m:
+            break
+        close_paren = m.start()
+        depth = 1
+        pos = close_paren - 1
+        while pos >= 0 and depth > 0:
+            if text[pos] == ')':
+                depth += 1
+            elif text[pos] == '(':
+                depth -= 1
+            pos -= 1
+        if depth != 0:
+            break
+        open_paren = pos + 1
+        expr = text[open_paren + 1 : close_paren]
+        method = m.group(1)
+        args_start = m.end()
+        depth = 1
+        apos = args_start
+        while apos < len(text) and depth > 0:
+            if text[apos] == '(':
+                depth += 1
+            elif text[apos] == ')':
+                depth -= 1
+            apos += 1
+        if depth != 0:
+            break
+        args = text[args_start : apos - 1]
+        repl = f"(function(__pob2_v) return __pob2_v and __pob2_v:{method}({args}) end)({expr})"
+        text = text[:open_paren] + repl + text[apos:]
+    return text
+
+
+def _rewrite_safe_indexed_field(text: str) -> str:
+    """Rewrite `base[idx]?.field` -> `(function(__pob2_v) return __pob2_v and __pob2_v.field end)(base[idx])`."""
+    while True:
+        m = re.search(r'\]\?\.([A-Za-z_]\w*)', text)
+        if not m:
+            break
+        close_br = m.start()
+        depth = 1
+        pos = close_br - 1
+        while pos >= 0 and depth > 0:
+            if text[pos] == ']':
+                depth += 1
+            elif text[pos] == '[':
+                depth -= 1
+            pos -= 1
+        if depth != 0:
+            break
+        open_br = pos + 1
+        bpos = open_br - 1
+        while bpos >= 0 and re.match(r'[A-Za-z0-9_\.]', text[bpos]):
+            bpos -= 1
+        base_start = bpos + 1
+        target_expr = text[base_start : close_br + 1]
+        fld = m.group(1)
+        repl = f"(function(__pob2_v) return __pob2_v and __pob2_v.{fld} end)({target_expr})"
+        text = text[:base_start] + repl + text[m.end():]
+    return text
+
+
 def transpile_pluto_to_lua52(text: str, rel_path: str) -> str:
     """Surgical, deterministic transpilation of Pluto syntax extensions to Lua 5.2."""
+    # 0. Pluto source markers are rejected by standard Lua 5.2
+    text = re.sub(r"\A#@", "--#@", text)
+
     # 1. Short lambdas: |args| -> expr  (single-line, e.g. CalcOffence.lua)
     text = re.sub(
         r'\|([^|\n]*)\|\s*->\s*([^\n}]+)',
         lambda m: f"function({m.group(1).strip()}) return {m.group(2).strip()} end",
         text,
     )
+
+    # 1b. Safe method call on parenthesized expression: (expr)?.:method(args)
+    text = _rewrite_safe_paren_method(text)
 
     # 2. Safe index: Ident?.[expr] -> (Ident and Ident[expr]) with balanced brackets
     while True:
@@ -47,6 +119,9 @@ def transpile_pluto_to_lua52(text: str, rel_path: str) -> str:
             pos += 1
         idx_expr = text[start_idx : pos - 1]
         text = text[: m.start()] + f"({base} and {base}[{idx_expr}])" + text[pos:]
+
+    # 2b. Safe field access after indexed expression: base[idx]?.field
+    text = _rewrite_safe_indexed_field(text)
 
     # 3. Safe field access: a.b?.c -> (a.b and a.b.c)
     def repl_safe_field(m):

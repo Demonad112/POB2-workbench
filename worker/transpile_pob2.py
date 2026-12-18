@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Transpiles Pluto-dialect syntax extensions (+=, -=, ..=, ?., ?.[], |a|->b, continue)
+Transpiles Pluto-dialect syntax extensions (+=, -=, ..=, ?., ?.[], ?.:, |a|->b, continue)
 in /opt/PathOfBuilding-PoE2/src and runtime/lua to standard LuaJIT 2.1 syntax at Docker build time.
 """
 import os
@@ -61,6 +61,75 @@ def rewrite_continue_statements(text: str) -> str:
     return "".join(lines)
 
 
+def _rewrite_safe_paren_method(text: str) -> str:
+    """Rewrite `(expr)?.:method(args)` -> `(function(__pob2_v) return __pob2_v and __pob2_v:method(args) end)(expr)`."""
+    while True:
+        m = re.search(r'\)\?\.:([A-Za-z_]\w*)\(', text)
+        if not m:
+            break
+        # Walk backwards from `)` to find matching `(`
+        close_paren = m.start()
+        depth = 1
+        pos = close_paren - 1
+        while pos >= 0 and depth > 0:
+            if text[pos] == ')':
+                depth += 1
+            elif text[pos] == '(':
+                depth -= 1
+            pos -= 1
+        if depth != 0:
+            break
+        open_paren = pos + 1
+        expr = text[open_paren + 1 : close_paren]
+        method = m.group(1)
+        # Walk forwards from `(` after method name to find matching `)`
+        args_start = m.end()
+        depth = 1
+        apos = args_start
+        while apos < len(text) and depth > 0:
+            if text[apos] == '(':
+                depth += 1
+            elif text[apos] == ')':
+                depth -= 1
+            apos += 1
+        if depth != 0:
+            break
+        args = text[args_start : apos - 1]
+        repl = f"(function(__pob2_v) return __pob2_v and __pob2_v:{method}({args}) end)({expr})"
+        text = text[:open_paren] + repl + text[apos:]
+    return text
+
+
+def _rewrite_safe_indexed_field(text: str) -> str:
+    """Rewrite `base[idx]?.field` -> `(function(__pob2_v) return __pob2_v and __pob2_v.field end)(base[idx])`."""
+    while True:
+        m = re.search(r'\]\?\.([A-Za-z_]\w*)', text)
+        if not m:
+            break
+        close_br = m.start()
+        depth = 1
+        pos = close_br - 1
+        while pos >= 0 and depth > 0:
+            if text[pos] == ']':
+                depth += 1
+            elif text[pos] == '[':
+                depth -= 1
+            pos -= 1
+        if depth != 0:
+            break
+        open_br = pos + 1
+        # Walk backwards over the base identifier/dotted path before `[`
+        bpos = open_br - 1
+        while bpos >= 0 and re.match(r'[A-Za-z0-9_\.]', text[bpos]):
+            bpos -= 1
+        base_start = bpos + 1
+        target_expr = text[base_start : close_br + 1]
+        fld = m.group(1)
+        repl = f"(function(__pob2_v) return __pob2_v and __pob2_v.{fld} end)({target_expr})"
+        text = text[:base_start] + repl + text[m.end():]
+    return text
+
+
 def transpile(text: str) -> str:
     # Pluto source markers are rejected by standard LuaJIT.
     text = re.sub(r"\A#@", "--#@", text)
@@ -69,6 +138,8 @@ def transpile(text: str) -> str:
         lambda m: f"function({m.group(1).strip()}) return {m.group(2).strip()} end",
         text,
     )
+
+    text = _rewrite_safe_paren_method(text)
 
     while True:
         m = re.search(r'\b([A-Za-z_][\w\.]*)\?\.\[', text)
@@ -87,6 +158,7 @@ def transpile(text: str) -> str:
         idx_expr = text[start_idx : pos - 1]
         text = text[: m.start()] + f"({base} and {base}[{idx_expr}])" + text[pos:]
 
+    text = _rewrite_safe_indexed_field(text)
     text = re.sub(r'\b([A-Za-z_][\w\.]*)\?\.([A-Za-z_]\w*)', r'(\1 and \1.\2)', text)
 
     lines = text.splitlines(keepends=True)
