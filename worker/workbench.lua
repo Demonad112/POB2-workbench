@@ -537,6 +537,7 @@ local function applySupport(edit)
   end
   if not replacement then error("This support cannot be used in the selected socket.") end
   local original = group.gemList[edit.position]
+  local originalDisplay = group.displaySkillList
   group.gemList[edit.position] = {
     level = build.skillsTab:ProcessGemLevel(replacement), quality = 0, count = 1,
     enabled = true, enableGlobal1 = true, enableGlobal2 = true, gemId = replacement.id,
@@ -545,6 +546,7 @@ local function applySupport(edit)
   build.skillsTab:ProcessSocketGroup(group)
   return replacement.name, function()
     group.gemList[edit.position] = original
+    group.displaySkillList = originalDisplay
     build.skillsTab:ProcessSocketGroup(group)
   end
 end
