@@ -1,11 +1,11 @@
 {
- "_note": "Native LuaJIT answers on PoB2 97b8e1d for js/sample-build.js, recorded from the local worker by tests/fixtures/go-deeper/record.cjs; fields the client does not read are trimmed.",
+ "_note": "Native LuaJIT answers on PoB2 01b8050 for js/sample-build.js, recorded from the local worker by tests/fixtures/go-deeper/record.cjs; fields the client does not read are trimmed.",
  "responses": {
   "review": {
    "engine": "native-luajit",
    "contract_version": 1,
-   "pob_commit": "97b8e1d340ec2a498ac15818885033a1c6370236",
-   "pob_version": "0.23.1",
+   "pob_commit": "01b8050f86f9bb5ec4680b0e27106b343ed95b48",
+   "pob_version": "0.26.0",
    "baseline": {
     "main_group": 11
    },
@@ -19,7 +19,7 @@
       {
        "enabled": true,
        "id": 2,
-       "name": "Living Lightning"
+       "name": "Living Lightning I"
       },
       {
        "enabled": true,
@@ -29,7 +29,7 @@
       {
        "enabled": true,
        "id": 4,
-       "name": "Blind II"
+       "name": "Blinding Potency"
       },
       {
        "enabled": true,
@@ -207,7 +207,7 @@
       {
        "enabled": true,
        "id": 3,
-       "name": "Remnant Potency I"
+       "name": "Remnant Potency"
       },
       {
        "enabled": true,
@@ -273,7 +273,7 @@
       {
        "enabled": true,
        "id": 6,
-       "name": "Projectile Acceleration III"
+       "name": "Ballistics"
       }
      ]
     },
@@ -291,7 +291,7 @@
       {
        "enabled": true,
        "id": 3,
-       "name": "Remnant Potency I"
+       "name": "Remnant Potency"
       },
       {
        "enabled": true,
@@ -340,20 +340,28 @@
   "support_options": {
    "candidates": [
     {
+     "id": "Metadata/Items/Gems/SkillGemSwiftAfflictionSupportThree",
+     "name": "Acute Affliction"
+    },
+    {
      "id": "Metadata/Items/Gems/SkillGemAdmixtureSupport",
      "name": "Admixture"
     },
     {
+     "id": "Metadata/Items/Gems/SkillGemAmanamusTitheSupport",
+     "name": "Amanamu's Tithe"
+    },
+    {
      "id": "Metadata/Items/Gems/SkillGemAmbrosiaSupport",
-     "name": "Ambrosia"
+     "name": "Ambrosia I"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemAmbrosiaSupportTwo",
      "name": "Ambrosia II"
     },
     {
-     "id": "Metadata/Items/Gems/SkillGemAmbushSupport",
-     "name": "Ambush"
+     "id": "Metadata/Items/Gems/SkillGemAmplificationSupport",
+     "name": "Amplification"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemArakaalisLustSupport",
@@ -369,7 +377,7 @@
     },
     {
      "id": "Metadata/Items/Gems/SkillGemArmourBreakSupport",
-     "name": "Armour Break I"
+     "name": "Armour Break"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemArmourBreakSupportTwo",
@@ -394,6 +402,10 @@
     {
      "id": "Metadata/Items/Gems/SkillGemAtaluiBloodlettingSupport",
      "name": "Atalui's Bloodletting"
+    },
+    {
+     "id": "Metadata/Items/Gems/SkillGemInevitableCriticalsSupportTwo",
+     "name": "Avowed Inexorable Critical"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemBitingFrostSupport",
@@ -424,12 +436,8 @@
      "name": "Bleed IV"
     },
     {
-     "id": "Metadata/Items/Gems/SkillGemBlindSupport",
-     "name": "Blind I"
-    },
-    {
      "id": "Metadata/Items/Gems/SkillGemBlindSupportTwo",
-     "name": "Blind II"
+     "name": "Blinding Potency"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemBlindsideSupport",
@@ -441,7 +449,7 @@
     },
     {
      "id": "Metadata/Items/Gems/SkillGemBountySupport",
-     "name": "Bounty I"
+     "name": "Bounty"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemBountySupportTwo",
@@ -456,6 +464,10 @@
      "name": "Breachlord's Rift"
     },
     {
+     "id": "Metadata/Items/Gems/SkillGemBreakingPinSupport",
+     "name": "Breaking Pin"
+    },
+    {
      "id": "Metadata/Items/Gems/SkillGemBrittleArmourSupport",
      "name": "Brittle Armour"
     },
@@ -468,16 +480,12 @@
      "name": "Brutality II"
     },
     {
-     "id": "Metadata/Items/Gems/SkillGemBrutalitySupportThree",
-     "name": "Brutality III"
+     "id": "Metadata/Items/Gems/SkillGemNovaProjectilesTwoSupport",
+     "name": "Burst Nova"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemSupportBurstingPlague",
      "name": "Bursting Plague"
-    },
-    {
-     "id": "Metadata/Items/Gems/SkillGemCatharsisSupport",
-     "name": "Catharsis"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemChainSupport",
@@ -496,6 +504,10 @@
      "name": "Chaos Attunement"
     },
     {
+     "id": "Metadata/Items/Gems/SkillGemChargeInhibitionSupport",
+     "name": "Charge Inhibitor"
+    },
+    {
      "id": "Metadata/Items/Gems/SkillGemCharmBountySupport",
      "name": "Charm Bounty"
     },
@@ -508,12 +520,16 @@
      "name": "Cold Exposure"
     },
     {
-     "id": "Metadata/Items/Gems/SkillGemColdPenetrationSupport",
-     "name": "Cold Penetration"
+     "id": "Metadata/Items/Gems/SkillGemColdInhibitionSupport",
+     "name": "Cold Inhibitor"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemCommiserateSupport",
      "name": "Commiserate"
+    },
+    {
+     "id": "Metadata/Items/Gems/SkillGemRuptureSupport",
+     "name": "Compound Fracture"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemCompressedDurationSupport",
@@ -550,6 +566,10 @@
     {
      "id": "Metadata/Items/Gems/SkillGemDeadlyCurrentSupport",
      "name": "Coursing Current"
+    },
+    {
+     "id": "Metadata/Items/Gems/SkillGemBoneSpireSupport",
+     "name": "Darktongue's Reproach"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemDauntlessSupport",
@@ -616,6 +636,10 @@
      "name": "Elemental Focus"
     },
     {
+     "id": "Metadata/Items/Gems/SkillGemElementalPenetrationSupport",
+     "name": "Elemental Penetration"
+    },
+    {
      "id": "Metadata/Items/Gems/SkillGemEmbitterSupport",
      "name": "Embitter"
     },
@@ -652,10 +676,6 @@
      "name": "Eternal Flame II"
     },
     {
-     "id": "Metadata/Items/Gems/SkillGemIgniteDurationSupportThree",
-     "name": "Eternal Flame III"
-    },
-    {
      "id": "Metadata/Items/Gems/SkillGemExciseSupport",
      "name": "Excise"
     },
@@ -688,6 +708,10 @@
      "name": "Fiery Death"
     },
     {
+     "id": "Metadata/Items/Gems/SkillGemAmbushSupport",
+     "name": "Find Weakness"
+    },
+    {
      "id": "Metadata/Items/Gems/SkillGemAddedFireDamageSupport",
      "name": "Fire Attunement"
     },
@@ -696,8 +720,8 @@
      "name": "Fire Exposure"
     },
     {
-     "id": "Metadata/Items/Gems/SkillGemFirePenetrationSupport",
-     "name": "Fire Penetration I"
+     "id": "Metadata/Items/Gems/SkillGemFireInhibitionSupport",
+     "name": "Fire Inhibitor"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemFirePenetrationSupportTwo",
@@ -708,20 +732,12 @@
      "name": "Flame Pillar"
     },
     {
-     "id": "Metadata/Items/Gems/SkillGemFlamepierceSupport",
-     "name": "Flamepierce"
-    },
-    {
      "id": "Metadata/Items/Gems/SkillGemForkSupport",
      "name": "Fork"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemFreezeSupport",
      "name": "Freeze"
-    },
-    {
-     "id": "Metadata/Items/Gems/SkillGemFreezeForkSupport",
-     "name": "Freezefork"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemChillingIceSupport",
@@ -732,8 +748,20 @@
      "name": "Frostfire"
     },
     {
+     "id": "Metadata/Items/Gems/SkillGemFrozenSpiteSupport",
+     "name": "Frozen Spite"
+    },
+    {
      "id": "Metadata/Items/Gems/SkillGemGambleshotSupport",
      "name": "Gambleshot"
+    },
+    {
+     "id": "Metadata/Items/Gems/SkillGemProjectileDecelerationSupport",
+     "name": "Heavy Projectiles I"
+    },
+    {
+     "id": "Metadata/Items/Gems/SkillGemProjectileDecelerationSupportTwo",
+     "name": "Heavy Projectiles II"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemHeftSupport",
@@ -765,19 +793,23 @@
     },
     {
      "id": "Metadata/Items/Gems/SkillGemInevitableCriticalsSupport",
-     "name": "Inexorable Critical I"
+     "name": "Inexorable Critical"
     },
     {
-     "id": "Metadata/Items/Gems/SkillGemInevitableCriticalsSupportTwo",
-     "name": "Inexorable Critical II"
+     "id": "Metadata/Items/Gems/SkillGemIgniteDurationSupportThree",
+     "name": "Inferno"
     },
     {
-     "id": "Metadata/Items/Gems/SkillGemChargeInhibitionSupport",
-     "name": "Inhibitor"
+     "id": "Metadata/Items/Gems/SkillGemInfusionInhibitionSupport",
+     "name": "Infusion Inhibitor"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemInnervateSupport",
      "name": "Innervate"
+    },
+    {
+     "id": "Metadata/Items/Gems/SkillGemFlamepierceSupport",
+     "name": "Innocence's Ambition"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemKnockbackSupport",
@@ -808,16 +840,16 @@
      "name": "Lightning Exposure"
     },
     {
+     "id": "Metadata/Items/Gems/SkillGemLightningInhibitionSupport",
+     "name": "Lightning Inhibitor"
+    },
+    {
      "id": "Metadata/Items/Gems/SkillGemLightningMasterySupport",
      "name": "Lightning Mastery"
     },
     {
-     "id": "Metadata/Items/Gems/SkillGemLightningPenetrationSupport",
-     "name": "Lightning Penetration"
-    },
-    {
      "id": "Metadata/Items/Gems/SkillGemLivingLightningSupport",
-     "name": "Living Lightning"
+     "name": "Living Lightning I"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemLivingLightningSupportTwo",
@@ -834,6 +866,10 @@
     {
      "id": "Metadata/Items/Gems/SkillGemManaFlaskSupport",
      "name": "Mana Bounty"
+    },
+    {
+     "id": "Metadata/Items/Gems/SkillGemManaFlareTwoSupport",
+     "name": "Mana Burst"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemManaFlareSupport",
@@ -873,11 +909,7 @@
     },
     {
      "id": "Metadata/Items/Gems/SkillGemNovaProjectilesSupport",
-     "name": "Nova Projectiles I"
-    },
-    {
-     "id": "Metadata/Items/Gems/SkillGemNovaProjectilesTwoSupport",
-     "name": "Nova Projectiles II"
+     "name": "Nova Projectiles"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemOisinsOathSupport",
@@ -885,7 +917,19 @@
     },
     {
      "id": "Metadata/Items/Gems/SkillGemOverchargeSupport",
-     "name": "Overcharge"
+     "name": "Overamplification"
+    },
+    {
+     "id": "Metadata/Items/Gems/SkillGemOverpoweringFurySupport",
+     "name": "Overpowering Fury"
+    },
+    {
+     "id": "Metadata/Items/Gems/SkillGemProfanitySupportTwo",
+     "name": "Pervasive Profanity"
+    },
+    {
+     "id": "Metadata/Items/Gems/SkillGemProjectileAccelerationSupportTwo",
+     "name": "Phasing"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemPierceSupport",
@@ -897,7 +941,7 @@
     },
     {
      "id": "Metadata/Items/Gems/SkillGemPinSupport",
-     "name": "Pin I"
+     "name": "Pin"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemPinSupportTwo",
@@ -906,6 +950,10 @@
     {
      "id": "Metadata/Items/Gems/SkillGemPinSupportThree",
      "name": "Pin III"
+    },
+    {
+     "id": "Metadata/Items/Gems/SkillGemPinnedSupport",
+     "name": "Pinned"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemPinpointCritical",
@@ -929,7 +977,7 @@
     },
     {
      "id": "Metadata/Items/Gems/SkillGemPracticalMagicSupport",
-     "name": "Practical Magic I"
+     "name": "Practical Magic"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemPracticalMagicSupportTwo",
@@ -937,27 +985,11 @@
     },
     {
      "id": "Metadata/Items/Gems/SkillGemProfanitySupport",
-     "name": "Profanity I"
-    },
-    {
-     "id": "Metadata/Items/Gems/SkillGemProfanitySupportTwo",
-     "name": "Profanity II"
+     "name": "Profanity"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemProjectileAccelerationSupport",
-     "name": "Projectile Acceleration I"
-    },
-    {
-     "id": "Metadata/Items/Gems/SkillGemProjectileAccelerationSupportTwo",
-     "name": "Projectile Acceleration II"
-    },
-    {
-     "id": "Metadata/Items/Gems/SkillGemProjectileDecelerationSupport",
-     "name": "Projectile Deceleration I"
-    },
-    {
-     "id": "Metadata/Items/Gems/SkillGemProjectileDecelerationSupportTwo",
-     "name": "Projectile Deceleration II"
+     "name": "Projectile Acceleration"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemProlongedDurationSupport",
@@ -968,8 +1000,16 @@
      "name": "Prolonged Duration II"
     },
     {
+     "id": "Metadata/Items/Gems/SkillGemProlongedElectrocutionSupport",
+     "name": "Prolonged Electrocution"
+    },
+    {
      "id": "Metadata/Items/Gems/SkillGemPrototypeSeventeenSupport",
      "name": "Prototype Seventeen"
+    },
+    {
+     "id": "Metadata/Items/Gems/SkillGemBrutalitySupportThree",
+     "name": "Pure Brutality"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemRageforgedSupport",
@@ -988,12 +1028,16 @@
      "name": "Rapid Casting II"
     },
     {
-     "id": "Metadata/Items/Gems/SkillGemRapidCastingSupportThree",
-     "name": "Rapid Casting III"
-    },
-    {
      "id": "Metadata/Items/Gems/SkillGemRelentlessRageSupport",
      "name": "Relentless Rage"
+    },
+    {
+     "id": "Metadata/Items/Gems/SkillGemStunSupportThree",
+     "name": "Relentless Stun"
+    },
+    {
+     "id": "Metadata/Items/Gems/SkillGemReprieveSupport",
+     "name": "Reprieve"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemRetreatSupport",
@@ -1024,10 +1068,6 @@
      "name": "Runic Extraction"
     },
     {
-     "id": "Metadata/Items/Gems/SkillGemRuptureSupport",
-     "name": "Rupture"
-    },
-    {
      "id": "Metadata/Items/Gems/SkillGemRustedSpikesSupport",
      "name": "Rusted Spikes"
     },
@@ -1044,12 +1084,24 @@
      "name": "Searing Flame II"
     },
     {
+     "id": "Metadata/Items/Gems/SkillGemDeadlyIgnitesSupportThree",
+     "name": "Searing Flame III"
+    },
+    {
+     "id": "Metadata/Items/Gems/SkillGemSevirasMaliceSupport",
+     "name": "Sevira's Malice"
+    },
+    {
+     "id": "Metadata/Items/Gems/SkillGemRapidCastingSupportThree",
+     "name": "Shifting Rapid Casting"
+    },
+    {
      "id": "Metadata/Items/Gems/SkillGemShockSupport",
      "name": "Shock"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemShockConductionSupport",
-     "name": "Shock Conduction"
+     "name": "Shock Conduction I"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemShockConductionSupportTwo",
@@ -1060,12 +1112,24 @@
      "name": "Shock Siphon"
     },
     {
+     "id": "Metadata/Items/Gems/SkillGemFreezeForkSupport",
+     "name": "Sin's Lament"
+    },
+    {
      "id": "Metadata/Items/Gems/SkillGemWildshardsSupportThree",
      "name": "Sione's Temper"
     },
     {
+     "id": "Metadata/Items/Gems/SkillGemSittingDuckSupport",
+     "name": "Sitting Duck"
+    },
+    {
      "id": "Metadata/Items/Gems/SkillGemSlowPotencySupport",
      "name": "Slow Potency"
+    },
+    {
+     "id": "Metadata/Items/Gems/SkillGemSoleraisSpiteSupport",
+     "name": "Solerai's Spite"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemManaOnCullSupport",
@@ -1092,12 +1156,12 @@
      "name": "Stun II"
     },
     {
-     "id": "Metadata/Items/Gems/SkillGemStunSupportThree",
-     "name": "Stun III"
-    },
-    {
      "id": "Metadata/Items/Gems/SkillGemIncreasedCriticalDamageSupport",
      "name": "Supercritical"
+    },
+    {
+     "id": "Metadata/Items/Gems/SkillGemBlindSupport",
+     "name": "Surprise Attack"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemSwiftAfflictionSupport",
@@ -1108,16 +1172,12 @@
      "name": "Swift Affliction II"
     },
     {
-     "id": "Metadata/Items/Gems/SkillGemSwiftAfflictionSupportThree",
-     "name": "Swift Affliction III"
-    },
-    {
      "id": "Metadata/Items/Gems/SkillGemTacatisIreSupport",
      "name": "Tacati's Ire"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemThrillOfTheKillSupport",
-     "name": "Thrill of the Kill"
+     "name": "Thrill of the Kill I"
     },
     {
      "id": "Metadata/Items/Gems/SkillGemThrillOfTheKillSupportTwo",
@@ -1204,23 +1264,23 @@
      "name": "Zenith I"
     }
    ],
-   "pob_version": "0.23.1",
+   "pob_version": "0.26.0",
    "engine": "native-luajit",
-   "pob_commit": "97b8e1d340ec2a498ac15818885033a1c6370236",
+   "pob_commit": "01b8050f86f9bb5ec4680b0e27106b343ed95b48",
    "contract_version": 1
   },
   "compare": {
    "engine": "native-luajit",
    "contract_version": 1,
-   "pob_commit": "97b8e1d340ec2a498ac15818885033a1c6370236",
-   "pob_version": "0.23.1",
+   "pob_commit": "01b8050f86f9bb5ec4680b0e27106b343ed95b48",
+   "pob_version": "0.26.0",
    "baselines": {
     "boss": {
      "ChaosMaximumHitTaken": 12138,
      "ChaosResist": 75,
      "ColdMaximumHitTaken": 20054,
      "ColdResist": 75,
-     "CombinedDPS": 587965.2569182,
+     "CombinedDPS": 140152.87093667,
      "Dex": 87,
      "FireMaximumHitTaken": 20054,
      "FireResist": 75,
@@ -1228,21 +1288,21 @@
      "Int": 178,
      "LightningMaximumHitTaken": 20054,
      "LightningResist": 75,
-     "ManaCost": 398,
+     "ManaCost": 356,
      "PhysicalMaximumHitTaken": 6050,
      "ReqDex": 86,
      "ReqInt": 157,
      "ReqStr": 55,
      "SpiritUnreserved": -98,
      "Str": 62,
-     "TotalEHP": 75162.960699829
+     "TotalEHP": 88032.196846007
     },
     "mapping": {
      "ChaosMaximumHitTaken": 12138,
      "ChaosResist": 75,
      "ColdMaximumHitTaken": 20054,
      "ColdResist": 75,
-     "CombinedDPS": 587965.2569182,
+     "CombinedDPS": 140152.87093667,
      "Dex": 87,
      "FireMaximumHitTaken": 20054,
      "FireResist": 75,
@@ -1250,14 +1310,14 @@
      "Int": 178,
      "LightningMaximumHitTaken": 20054,
      "LightningResist": 75,
-     "ManaCost": 398,
+     "ManaCost": 356,
      "PhysicalMaximumHitTaken": 6050,
      "ReqDex": 86,
      "ReqInt": 157,
      "ReqStr": 55,
      "SpiritUnreserved": -98,
      "Str": 62,
-     "TotalEHP": 75162.960699829
+     "TotalEHP": 88032.196846007
     }
    },
    "results": [
@@ -1267,21 +1327,21 @@
      "profiles": {
       "boss": {
        "stats": {
-        "CombinedDPS": 796187.84597321,
+        "CombinedDPS": 189920.24542963,
         "FullDPS": 0
        },
        "delta": {
-        "CombinedDPS": 208222.58905502,
+        "CombinedDPS": 49767.37449296,
         "FullDPS": 0
        }
       },
       "mapping": {
        "stats": {
-        "CombinedDPS": 796187.84597321,
+        "CombinedDPS": 189920.24542963,
         "FullDPS": 0
        },
        "delta": {
-        "CombinedDPS": 208222.58905502,
+        "CombinedDPS": 49767.37449296,
         "FullDPS": 0
        }
       }
@@ -1293,21 +1353,21 @@
      "profiles": {
       "boss": {
        "stats": {
-        "CombinedDPS": 764505.94966774,
+        "CombinedDPS": 182346.84851768,
         "FullDPS": 0
        },
        "delta": {
-        "CombinedDPS": 176540.69274954,
+        "CombinedDPS": 42193.97758101,
         "FullDPS": 0
        }
       },
       "mapping": {
        "stats": {
-        "CombinedDPS": 764505.94966774,
+        "CombinedDPS": 182346.84851768,
         "FullDPS": 0
        },
        "delta": {
-        "CombinedDPS": 176540.69274954,
+        "CombinedDPS": 42193.97758101,
         "FullDPS": 0
        }
       }
@@ -1319,21 +1379,21 @@
      "profiles": {
       "boss": {
        "stats": {
-        "CombinedDPS": 734485.9044892,
+        "CombinedDPS": 172910.40965269,
         "FullDPS": 0
        },
        "delta": {
-        "CombinedDPS": 146520.647571,
+        "CombinedDPS": 32757.538716016,
         "FullDPS": 0
        }
       },
       "mapping": {
        "stats": {
-        "CombinedDPS": 734485.9044892,
+        "CombinedDPS": 172910.40965269,
         "FullDPS": 0
        },
        "delta": {
-        "CombinedDPS": 146520.647571,
+        "CombinedDPS": 32757.538716016,
         "FullDPS": 0
        }
       }
@@ -1345,21 +1405,21 @@
      "profiles": {
       "boss": {
        "stats": {
-        "CombinedDPS": 728230.99747015,
+        "CombinedDPS": 170871.6731703,
         "FullDPS": 0
        },
        "delta": {
-        "CombinedDPS": 140265.74055195,
+        "CombinedDPS": 30718.802233626,
         "FullDPS": 0
        }
       },
       "mapping": {
        "stats": {
-        "CombinedDPS": 728230.99747015,
+        "CombinedDPS": 170871.6731703,
         "FullDPS": 0
        },
        "delta": {
-        "CombinedDPS": 140265.74055195,
+        "CombinedDPS": 30718.802233626,
         "FullDPS": 0
        }
       }
@@ -1371,21 +1431,21 @@
      "profiles": {
       "boss": {
        "stats": {
-        "CombinedDPS": 705636.62692966,
+        "CombinedDPS": 168282.73240017,
         "FullDPS": 0
        },
        "delta": {
-        "CombinedDPS": 117671.37001146,
+        "CombinedDPS": 28129.861463497,
         "FullDPS": 0
        }
       },
       "mapping": {
        "stats": {
-        "CombinedDPS": 705636.62692966,
+        "CombinedDPS": 168282.73240017,
         "FullDPS": 0
        },
        "delta": {
-        "CombinedDPS": 117671.37001146,
+        "CombinedDPS": 28129.861463497,
         "FullDPS": 0
        }
       }
@@ -1414,7 +1474,7 @@
    "mechanics": {
     "cast_on_crit": [
      {
-      "detail": "Triggers socketed spells on critical hits (main crit 52.7%)",
+      "detail": "Triggers socketed spells on critical hits (main crit 49.1%)",
       "origin": "Skill: Cast on Critical",
       "role": "trigger"
      }
@@ -1435,7 +1495,7 @@
     ],
     "freeze": [
      {
-      "detail": "0.36% Freeze buildup per hit",
+      "detail": "0.09% Freeze buildup per hit",
       "origin": "Main Skill: Spark",
       "role": "source"
      }
@@ -1456,11 +1516,6 @@
     ],
     "power_charges": [
      {
-      "detail": "Modifiers or skills scale with Power Charges",
-      "origin": "Resolved ModDB",
-      "role": "dependency"
-     },
-     {
       "detail": "Gain a Power Charge when you consume an Elemental Infusion",
       "origin": "Infusion of Power",
       "role": "consumer"
@@ -1468,7 +1523,7 @@
     ],
     "shock": [
      {
-      "detail": "37.0% Shock chance per hit, 8.0s duration",
+      "detail": "11.8% Shock chance per hit, 8.0s duration",
       "origin": "Main Skill: Spark",
       "role": "source"
      },
@@ -1480,7 +1535,7 @@
     ],
     "stun_daze": [
      {
-      "detail": "0.68% Heavy Stun buildup per hit",
+      "detail": "0.16% Heavy Stun buildup per hit",
       "origin": "Main Skill",
       "role": "source"
      }
@@ -1969,28 +2024,6 @@
        "type": "check",
        "var": "conditionMoving"
       },
-      "doomBlastSource": {
-       "confidence": "high",
-       "eligibility": "ineligible",
-       "evidence": [
-        {
-         "detail": "Only quest rewards and guaranteed static effects allowed",
-         "origin": "Baseline Profile",
-         "role": "restriction"
-        }
-       ],
-       "imported_state": "explicit_value",
-       "imported_value": "vixen",
-       "label": "Doom Blast Trigger Source:",
-       "locked": false,
-       "overridden": false,
-       "reason": "Stripped in Baseline profile (non-static combat or unverified imported assumption).",
-       "relevance": "relevant",
-       "section": "Skill Options",
-       "status": "disable",
-       "type": "list",
-       "var": "doomBlastSource"
-      },
       "elementalConfluxElement": {
        "confidence": "high",
        "eligibility": "ineligible",
@@ -2018,7 +2051,7 @@
        "eligibility": "eligible",
        "evidence": [
         {
-         "detail": "AutoConfig — Baseline",
+         "detail": "AutoConfig \u2014 Baseline",
          "origin": "Profile Scenario",
          "role": "source"
         }
@@ -2849,7 +2882,7 @@
      },
      "description": "Quest rewards and guaranteed static/permanent build effects only. All temporary combat, on-kill, charge, and ailment assumptions stripped.",
      "id": "baseline",
-     "title": "AutoConfig — Baseline"
+     "title": "AutoConfig \u2014 Baseline"
     },
     {
      "conflicts": [
@@ -3125,7 +3158,7 @@
        "var": "conditionEnemyChilled"
       },
       "conditionEnemyIgnited": {
-       "confidence": "medium",
+       "confidence": "high",
        "eligibility": "eligible",
        "evidence": [],
        "imported_state": "explicit_value",
@@ -3133,11 +3166,12 @@
        "label": "Is the enemy Ignited?",
        "locked": false,
        "overridden": false,
-       "reason": "Ignite uptime 19% is below sustained threshold (85%).",
+       "reason": "Ignite uptime 100% (28.0% chance @ 3.29/s, 5.0s dur).",
        "relevance": "relevant",
        "section": "For Effective DPS",
-       "status": "conditional",
+       "status": "enable",
        "type": "check",
+       "value": true,
        "var": "conditionEnemyIgnited"
       },
       "conditionEnemyShocked": {
@@ -3145,7 +3179,7 @@
        "eligibility": "eligible",
        "evidence": [
         {
-         "detail": "37.0% Shock chance per hit, 8.0s duration",
+         "detail": "11.8% Shock chance per hit, 8.0s duration",
          "origin": "Main Skill: Spark",
          "role": "source"
         },
@@ -3159,7 +3193,7 @@
        "label": "Is the enemy Shocked?",
        "locked": false,
        "overridden": false,
-       "reason": "Shock uptime 100% (37.0% chance @ 3.29/s, 8.0s dur).",
+       "reason": "Shock uptime 96% (11.8% chance @ 3.29/s, 8.0s dur).",
        "relevance": "relevant",
        "section": "For Effective DPS",
        "status": "enable",
@@ -3172,7 +3206,7 @@
        "eligibility": "ineligible",
        "evidence": [
         {
-         "detail": "0.36% Freeze buildup per hit",
+         "detail": "0.09% Freeze buildup per hit",
          "origin": "Main Skill: Spark",
          "role": "source"
         }
@@ -3188,28 +3222,6 @@
        "type": "check",
        "value": true,
        "var": "conditionFrozenEnemyRecently"
-      },
-      "doomBlastSource": {
-       "confidence": "low",
-       "eligibility": "ineligible",
-       "evidence": [
-        {
-         "detail": "Control hidden in PoB2 ConfigTab",
-         "origin": "Native Eligibility",
-         "role": "restriction"
-        }
-       ],
-       "imported_state": "explicit_value",
-       "imported_value": "vixen",
-       "label": "Doom Blast Trigger Source:",
-       "locked": false,
-       "overridden": false,
-       "reason": "Imported input is not gated/eligible for this build's active modifiers; omitted.",
-       "relevance": "relevant",
-       "section": "Skill Options",
-       "status": "unknown",
-       "type": "list",
-       "var": "doomBlastSource"
       },
       "elementalConfluxElement": {
        "confidence": "low",
@@ -3238,7 +3250,7 @@
        "eligibility": "eligible",
        "evidence": [
         {
-         "detail": "AutoConfig — Mapping",
+         "detail": "AutoConfig \u2014 Mapping",
          "origin": "Profile Scenario",
          "role": "source"
         }
@@ -4093,11 +4105,6 @@
        "eligibility": "eligible",
        "evidence": [
         {
-         "detail": "Modifiers or skills scale with Power Charges",
-         "origin": "Resolved ModDB",
-         "role": "dependency"
-        },
-        {
          "detail": "Gain a Power Charge when you consume an Elemental Infusion",
          "origin": "Infusion of Power",
          "role": "consumer"
@@ -4118,7 +4125,7 @@
      },
      "description": "Achievable map-clear conditions: on-kill buffs, corpse-dependent triggers, sustained clear charges/rage, and hit-calibrated ailments against normal/rare monsters.",
      "id": "mapping",
-     "title": "AutoConfig — Mapping"
+     "title": "AutoConfig \u2014 Mapping"
     },
     {
      "conflicts": [
@@ -4394,7 +4401,7 @@
        "var": "conditionEnemyChilled"
       },
       "conditionEnemyIgnited": {
-       "confidence": "medium",
+       "confidence": "high",
        "eligibility": "eligible",
        "evidence": [],
        "imported_state": "explicit_value",
@@ -4402,11 +4409,12 @@
        "label": "Is the enemy Ignited?",
        "locked": false,
        "overridden": false,
-       "reason": "Ignite uptime 19% is below sustained threshold (85%).",
+       "reason": "Ignite uptime 100% (28.0% chance @ 3.29/s, 5.0s dur).",
        "relevance": "relevant",
        "section": "For Effective DPS",
-       "status": "conditional",
+       "status": "enable",
        "type": "check",
+       "value": true,
        "var": "conditionEnemyIgnited"
       },
       "conditionEnemyShocked": {
@@ -4414,7 +4422,7 @@
        "eligibility": "eligible",
        "evidence": [
         {
-         "detail": "37.0% Shock chance per hit, 8.0s duration",
+         "detail": "11.8% Shock chance per hit, 8.0s duration",
          "origin": "Main Skill: Spark",
          "role": "source"
         },
@@ -4428,7 +4436,7 @@
        "label": "Is the enemy Shocked?",
        "locked": false,
        "overridden": false,
-       "reason": "Shock uptime 100% (37.0% chance @ 3.29/s, 8.0s dur).",
+       "reason": "Shock uptime 96% (11.8% chance @ 3.29/s, 8.0s dur).",
        "relevance": "relevant",
        "section": "For Effective DPS",
        "status": "enable",
@@ -4441,7 +4449,7 @@
        "eligibility": "ineligible",
        "evidence": [
         {
-         "detail": "0.36% Freeze buildup per hit",
+         "detail": "0.09% Freeze buildup per hit",
          "origin": "Main Skill: Spark",
          "role": "source"
         }
@@ -4456,28 +4464,6 @@
        "status": "conditional",
        "type": "check",
        "var": "conditionFrozenEnemyRecently"
-      },
-      "doomBlastSource": {
-       "confidence": "low",
-       "eligibility": "ineligible",
-       "evidence": [
-        {
-         "detail": "Control hidden in PoB2 ConfigTab",
-         "origin": "Native Eligibility",
-         "role": "restriction"
-        }
-       ],
-       "imported_state": "explicit_value",
-       "imported_value": "vixen",
-       "label": "Doom Blast Trigger Source:",
-       "locked": false,
-       "overridden": false,
-       "reason": "Imported input is not gated/eligible for this build's active modifiers; omitted.",
-       "relevance": "relevant",
-       "section": "Skill Options",
-       "status": "unknown",
-       "type": "list",
-       "var": "doomBlastSource"
       },
       "elementalConfluxElement": {
        "confidence": "low",
@@ -4506,7 +4492,7 @@
        "eligibility": "eligible",
        "evidence": [
         {
-         "detail": "AutoConfig — Sustained Boss",
+         "detail": "AutoConfig \u2014 Sustained Boss",
          "origin": "Profile Scenario",
          "role": "source"
         }
@@ -5360,11 +5346,6 @@
        "confidence": "high",
        "eligibility": "eligible",
        "evidence": [
-        {
-         "detail": "Modifiers or skills scale with Power Charges",
-         "origin": "Resolved ModDB",
-         "role": "dependency"
-        },
         {
          "detail": "Gain a Power Charge when you consume an Elemental Infusion",
          "origin": "Infusion of Power",
@@ -5386,7 +5367,7 @@
      },
      "description": "Add-free single-target Pinnacle boss calibration: strips on-kill buffs and corpse-only triggers, balances resource generation vs. consumption, and uses native boss-calibrated ailment magnitudes.",
      "id": "sustained_boss",
-     "title": "AutoConfig — Sustained Boss"
+     "title": "AutoConfig \u2014 Sustained Boss"
     },
     {
      "conflicts": [
@@ -5662,7 +5643,7 @@
        "var": "conditionEnemyChilled"
       },
       "conditionEnemyIgnited": {
-       "confidence": "medium",
+       "confidence": "high",
        "eligibility": "eligible",
        "evidence": [],
        "imported_state": "explicit_value",
@@ -5670,11 +5651,12 @@
        "label": "Is the enemy Ignited?",
        "locked": false,
        "overridden": false,
-       "reason": "Ignite uptime 19% is below sustained threshold (85%).",
+       "reason": "Ignite uptime 100% (28.0% chance @ 3.29/s, 5.0s dur).",
        "relevance": "relevant",
        "section": "For Effective DPS",
-       "status": "conditional",
+       "status": "enable",
        "type": "check",
+       "value": true,
        "var": "conditionEnemyIgnited"
       },
       "conditionEnemyShocked": {
@@ -5682,7 +5664,7 @@
        "eligibility": "eligible",
        "evidence": [
         {
-         "detail": "37.0% Shock chance per hit, 8.0s duration",
+         "detail": "11.8% Shock chance per hit, 8.0s duration",
          "origin": "Main Skill: Spark",
          "role": "source"
         },
@@ -5696,7 +5678,7 @@
        "label": "Is the enemy Shocked?",
        "locked": false,
        "overridden": false,
-       "reason": "Shock uptime 100% (37.0% chance @ 3.29/s, 8.0s dur).",
+       "reason": "Shock uptime 96% (11.8% chance @ 3.29/s, 8.0s dur).",
        "relevance": "relevant",
        "section": "For Effective DPS",
        "status": "enable",
@@ -5709,7 +5691,7 @@
        "eligibility": "ineligible",
        "evidence": [
         {
-         "detail": "0.36% Freeze buildup per hit",
+         "detail": "0.09% Freeze buildup per hit",
          "origin": "Main Skill: Spark",
          "role": "source"
         }
@@ -5725,28 +5707,6 @@
        "type": "check",
        "value": true,
        "var": "conditionFrozenEnemyRecently"
-      },
-      "doomBlastSource": {
-       "confidence": "low",
-       "eligibility": "ineligible",
-       "evidence": [
-        {
-         "detail": "Control hidden in PoB2 ConfigTab",
-         "origin": "Native Eligibility",
-         "role": "restriction"
-        }
-       ],
-       "imported_state": "explicit_value",
-       "imported_value": "vixen",
-       "label": "Doom Blast Trigger Source:",
-       "locked": false,
-       "overridden": false,
-       "reason": "Imported input is not gated/eligible for this build's active modifiers; omitted.",
-       "relevance": "relevant",
-       "section": "Skill Options",
-       "status": "unknown",
-       "type": "list",
-       "var": "doomBlastSource"
       },
       "elementalConfluxElement": {
        "confidence": "low",
@@ -5775,7 +5735,7 @@
        "eligibility": "eligible",
        "evidence": [
         {
-         "detail": "AutoConfig — Burst",
+         "detail": "AutoConfig \u2014 Burst",
          "origin": "Profile Scenario",
          "role": "source"
         }
@@ -6630,11 +6590,6 @@
        "eligibility": "eligible",
        "evidence": [
         {
-         "detail": "Modifiers or skills scale with Power Charges",
-         "origin": "Resolved ModDB",
-         "role": "dependency"
-        },
-        {
          "detail": "Gain a Power Charge when you consume an Elemental Infusion",
          "origin": "Infusion of Power",
          "role": "consumer"
@@ -6655,7 +6610,7 @@
      },
      "description": "Achievable temporary peak rotation window against a Pinnacle boss (max verifiable Rage/Combo/Charges during burst window), never inventing absent sources.",
      "id": "burst",
-     "title": "AutoConfig — Burst"
+     "title": "AutoConfig \u2014 Burst"
     },
     {
      "conflicts": [],
@@ -6925,28 +6880,6 @@
        "type": "check",
        "var": "conditionEnemyBleeding"
       },
-      "doomBlastSource": {
-       "confidence": "low",
-       "eligibility": "ineligible",
-       "evidence": [
-        {
-         "detail": "Control hidden in PoB2 ConfigTab",
-         "origin": "Native Eligibility",
-         "role": "restriction"
-        }
-       ],
-       "imported_state": "explicit_value",
-       "imported_value": "vixen",
-       "label": "Doom Blast Trigger Source:",
-       "locked": false,
-       "overridden": false,
-       "reason": "Imported input is not gated/eligible for this build's active modifiers; omitted.",
-       "relevance": "relevant",
-       "section": "Skill Options",
-       "status": "unknown",
-       "type": "list",
-       "var": "doomBlastSource"
-      },
       "elementalConfluxElement": {
        "confidence": "low",
        "eligibility": "ineligible",
@@ -6974,7 +6907,7 @@
        "eligibility": "eligible",
        "evidence": [
         {
-         "detail": "AutoConfig — Defensive",
+         "detail": "AutoConfig \u2014 Defensive",
          "origin": "Profile Scenario",
          "role": "source"
         }
@@ -7783,7 +7716,7 @@
      },
      "description": "Conservative incoming-hit and mitigation scenario against a Pinnacle boss (unlucky avoidance weighting, strips unreliable offensive/on-kill buffs).",
      "id": "defensive",
-     "title": "AutoConfig — Defensive"
+     "title": "AutoConfig \u2014 Defensive"
     }
    ],
    "quest_count": 17
