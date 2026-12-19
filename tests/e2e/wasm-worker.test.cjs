@@ -341,7 +341,7 @@ test('every WASM group xml_index names the decoder group with the same skill', {
 
 test('Go deeper click shows the In-depth value, and it matches Lua parity on a fixture', { timeout: CALC_TIMEOUT_MS * 2 }, async () => {
   // The Lua worker is replaced by its recorded /api/calc answer for the sample build (tests/fixtures/go-deeper,
-  // native LuaJIT on 5b1fd93). WASM runs for real, so "Confirmed within 0.1%" is the two engines agreeing.
+  // native LuaJIT on 01b8050). WASM runs for real, so "Confirmed within 0.1%" is the two engines agreeing.
   const fs = require('node:fs');
   const native = fs.readFileSync(path.join(REPO_ROOT, 'tests', 'fixtures', 'go-deeper', 'sample-calc.json'), 'utf8');
   const bodies = [];
@@ -379,8 +379,8 @@ test('Go deeper click shows the In-depth value, and it matches Lua parity on a f
       assert.match(shown.deep, /\d/, `${card}: no In-depth value: ${JSON.stringify(shown)}`);
       assert.equal(shown.deep, shown.quick, `${card}: ${JSON.stringify(shown)}`);
       assert.equal(shown.line, 'Confirmed within 0.1%.', `${card}: ${JSON.stringify(shown)}`);
-      assert.equal(shown.quickLabel, 'WASM · 97b8e1d');
-      assert.equal(shown.deepLabel, 'Lua · 97b8e1d');
+      assert.equal(shown.quickLabel, 'WASM · 01b8050');
+      assert.equal(shown.deepLabel, 'Lua · 01b8050');
       assert.equal(shown.status, '', `${card}: progress or error left on the card`);
     }
     assert.deepEqual(bodies.map((b) => b.overrides), [{}, {}], 'saved-config runs send no overrides');
@@ -549,7 +549,7 @@ test('Every layered card leads with a computed insight and a visual at Beginner,
 
 test('Ranking check explains Lua vs WASM top picks, and the AutoConfig plan runs as Go deeper (Batch 6)', { timeout: CALC_TIMEOUT_MS * 3 }, async () => {
   // WASM ranks supports for real. The Lua worker is replaced by its recorded answers for the sample build
-  // (tests/fixtures/go-deeper/ranking-check.json: native LuaJIT on 5b1fd93, unused fields trimmed).
+  // (tests/fixtures/go-deeper/ranking-check.json: native LuaJIT on 01b8050, unused fields trimmed).
   const fs = require('node:fs');
   const fx = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'tests', 'fixtures', 'go-deeper', 'ranking-check.json'), 'utf8'));
   const sent = [];
@@ -593,7 +593,7 @@ test('Ranking check explains Lua vs WASM top picks, and the AutoConfig plan runs
     assert.equal(shown.line, fx.expect.line);
     assert.ok(shown.rows.length >= 2 && shown.rows.every((m) => ['same', 'up', 'down', 'untested'].includes(m)), JSON.stringify(shown.rows));
     assert.match(shown.notes, /Compare the order, not the % values/);
-    assert.deepEqual(shown.labels, ['WASM · 97b8e1d', 'Lua · 97b8e1d']);
+    assert.deepEqual(shown.labels, ['WASM · 01b8050', 'Lua · 01b8050']);
     assert.equal(shown.status, '');
 
     await app.evaluate(() => document.querySelector('.tab-btn[data-tab="workbench"]').click());
@@ -607,7 +607,7 @@ test('Ranking check explains Lua vs WASM top picks, and the AutoConfig plan runs
     }));
     assert.match(plan.line, /^Lua checked \d+ combat settings for 5 situations\./, JSON.stringify(plan));
     assert.equal(plan.rows, 5);
-    assert.equal(plan.label, 'Lua · 97b8e1d');
+    assert.equal(plan.label, 'Lua · 01b8050');
   } finally {
     await app.close();
   }
@@ -897,8 +897,8 @@ for (const build of CORPUS) {
   });
 }
 
-// Import integrity (worker/import_integrity.lua, fetched by the WASM worker): every corpus build and the sample load every
-// passive point they list; a copy with a fake node id and an item on a fake base reports both. No build's numbers involved.
+// Import integrity (worker/import_integrity.lua, fetched by the WASM worker): every corpus build and the sample load
+// with no main-group mismatch; a copy with a fake node id and an item on a fake base reports both. No build's numbers involved.
 const FAKE_NODE = '999999';
 const BREAK_HELPERS = `({
   broken(xml, fakeNode) {
@@ -919,7 +919,7 @@ const BREAK_HELPERS = `({
   },
 })`;
 
-test('import warnings: no dropped passive points on real builds, and a fake node and base are reported', { timeout: OP_TIMEOUT_MS * 2 }, async () => {
+test('import warnings: no main-group mismatch on real builds, and a fake node and base are reported', { timeout: OP_TIMEOUT_MS * 2 }, async () => {
   const builds = [{ name: 'sample', xml: await page.evaluate(() => window.PoB2SampleBuild.xml) }, ...CORPUS];
   for (const build of builds) {
     const out = await page.evaluate(async ({ xml, helpers, fakeNode }) => {
@@ -932,11 +932,14 @@ test('import warnings: no dropped passive points on real builds, and a fake node
       return { clean, broken, slot: b.slot };
     }, { xml: build.xml, helpers: BREAK_HELPERS, fakeNode: FAKE_NODE });
     assert.ok(Array.isArray(out.clean), `[${build.name}] import_warnings is a list: ${JSON.stringify(out.clean)}`);
-    const codes = out.clean.map((w) => w.code);
-    assert.ok(!codes.includes('nodes_dropped') && !codes.includes('main_group_mismatch'),
-      `[${build.name}] no dropped passive point or main-skill mismatch: ${JSON.stringify(out.clean)}`);
+    const cleanByCode = Object.fromEntries(out.clean.map((w) => [w.code, w]));
+    // PoE2 1.0 (01b8050) changed PassiveTreeJewelDistanceMultiplier (1.2 -> 0.84 in Misc.lua:38), so legacy
+    // 0_5 fixtures with radius jewels (Controlled Metamorphosis) may legitimately drop out-of-radius nodes.
+    assert.ok(!cleanByCode.main_group_mismatch,
+      `[${build.name}] main-skill mismatch: ${JSON.stringify(out.clean)}`);
+    const baselineDropped = (cleanByCode.nodes_dropped && cleanByCode.nodes_dropped.count) || 0;
     const found = Object.fromEntries(out.broken.map((w) => [w.code, w]));
-    assert.ok(found.nodes_dropped && found.nodes_dropped.count === 1 && found.nodes_dropped.detail.split(',').includes(FAKE_NODE),
+    assert.ok(found.nodes_dropped && found.nodes_dropped.count === baselineDropped + 1 && found.nodes_dropped.detail.split(',').includes(FAKE_NODE),
       `[${build.name}] fake node reported: ${JSON.stringify(out.broken)}`);
     if (out.slot) {
       assert.ok(found.items_unresolved && found.items_unresolved.detail.split(',').includes(out.slot),
